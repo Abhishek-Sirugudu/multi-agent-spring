@@ -1,115 +1,103 @@
-# Multi-agent Java sample with Spring AI and Azure Cosmos DB
+# Multi-Agent Shopping Assistant (Spring AI + AWS)
 
-Inspired by OpenAI Swarm and LangGraph - a sample personal shopping AI Chatbot that can help with product enquiries, making sales, and refunding orders by transferring to different agents for those tasks.
+A Swarm-style multi-agent personal shopping assistant built with **Spring Boot 4.1**, **Spring AI 2.0.1**, **Amazon Bedrock** (Converse + Titan Embeddings), **Amazon DynamoDB**, **Amazon OpenSearch**, and a **Vue 3 + TypeScript + Vite** streaming SPA.
 
-Features:
-- **Multi-agent**: the sample implements a custom multi-agent orchestration framework using [Spring AI](https://docs.spring.io/spring-ai/reference/) and [Azure OpenAI](https://learn.microsoft.com/azure/ai-services/openai/overview) as building blocks. 
-- **Transactional data management**: agents interact with the planet scale [Azure Cosmos DB database service](https://learn.microsoft.com/azure/cosmos-db/introduction) using [Spring AI tool calling](https://docs.spring.io/spring-ai/reference/api/tools-migration.html) to store transactional user and product operational data, implemented via [Spring Data](https://spring.io/projects/spring-data). 
-- **Retrieval Augmented Generation (RAG)**: the sample uses [vector search](https://learn.microsoft.com/azure/cosmos-db/nosql/vector-search) in Azure Cosmos DB with powerful [DiskANN index](https://www.microsoft.com/en-us/research/publication/diskann-fast-accurate-billion-point-nearest-neighbor-search-on-a-single-node/?msockid=091c323873cd6bd6392120ac72e46a98) to serve product enquiries from the same database that is used for transactions. Implemented via the [Spring AI vector store plugin for Azure Cosmos DB](https://docs.spring.io/spring-ai/reference/api/vectordbs/azure-cosmos-db.html).
-- **Long term chat memory persistence**: the sample implements Spring AI's `ChatMemory` interface to store and manage long term chat memory for each user session in Azure Cosmos DB.
-- **Multi-tenant/user session storage**: [Hierarchical Partitioning](https://learn.microsoft.com/azure/cosmos-db/hierarchical-partition-keys) is used in Azure Cosmos DB to store and manage each user session, this is integrated into the UI. A "default" `tenantId` is used, and the user's local IP address is capatured as the `userId`.
-- **UI**: front end is built as a single-page application (SPA) using HTML, CSS, and JavaScript located in the resources/static folder. The UI talks to REST API endpoints exposed by the backend Spring Boot application.
+## Architecture
 
+```mermaid
+flowchart LR
+    Browser["Vue 3 + Vite SPA"] -->|OIDC + CSRF + SSE| API["Spring Boot 4.1 API"]
+    API --> Security["SecurityConfig + RateLimitService"]
+    API --> Orchestrator["AgentOrchestrator (bounded handoffs)"]
+    Orchestrator --> Router["AgentRouting"]
+    Orchestrator --> Tools["ProductSearch · OrderItem · RefundItem · NotifyCustomer"]
+    Orchestrator --> Bedrock["Amazon Bedrock (Converse + Titan Embeddings)"]
+    Tools --> OpenSearch["Amazon OpenSearch (VectorStore)"]
+    Tools --> DynamoDB["Amazon DynamoDB (Sessions, Transcript, Orders, Inventory, Customers, Outbox)"]
+    API --> Stripe["Stripe Checkout & Webhook (optional)"]
+    Outbox["NotificationOutboxWorker"] --> SES["AWS SES / SNS (optional)"]
+```
 
-## UI demo
-
-![Demo](./media/demo.gif)
-
-## Overview
-
-The personal shopper example includes 3 agents to handle various customer service requests, and an orchestrator for initial routing. The agents are implemented using [Spring AI](https://docs.spring.io/spring-ai/reference/) framework to interact with the Azure OpenAI API. The agents are designed to be modular and can be easily extended or replaced with other implementations.
-
-1. **Product Agent**: Answers customer queries from the products container using [Retrieval Augmented Generation (RAG)](https://learn.microsoft.com/azure/cosmos-db/gen-ai/rag).
-2. **Refund Agent**: Manages customer refunds, requiring both user ID and item ID to initiate a refund.
-3. **Sales Agent**: Handles actions related to placing orders, requiring both user ID and product ID to complete a purchase.
-
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed component, data-model, and `OrderStateMachine` diagrams.
 
 ## Prerequisites
+- Java 17+ (`Temurin 17` verified)
+- Node.js 24+ & npm 11+ (also managed automatically by `frontend-maven-plugin` during `mvn verify`)
+- AWS account with Bedrock model access (`amazon.nova-lite-v1:0`, `amazon.titan-embed-text-v2:0`), DynamoDB, and OpenSearch
 
-- [Azure Developer CLI (azd)](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) **(recommended for deployment)**
-- [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) (required by azd)
-- [Maven](https://maven.apache.org/install.html) 3.8.1 or later
-- [Java 21](https://adoptium.net/temurin/releases/?version=21) or later (required by Spring Boot 4.x and Spring AI 2.x)
+## Local Development
 
-> **Note:** All Azure resources (Cosmos DB, OpenAI, Managed Identity, etc.) are provisioned automatically using Bicep via `azd up`. No manual portal setup required.
+1. Copy `.env.example` to `.env` (gitignored) and `src/main/resources/application.properties.example` to `src/main/resources/application-local.properties` (gitignored).
+2. Configure OIDC (`OIDC_ISSUER_URI`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), or for local non-production testing only set `APP_SECURITY_ANONYMOUS_DEMO=true` (refused on `prod` profile).
+3. Seed products and initial inventory (idempotent):
+   ```bash
+   mvn spring-boot:run -Dspring-boot.run.profiles=seed,local
+   ```
+4. Start the application:
+   ```bash
+   mvn spring-boot:run -Dspring-boot.run.profiles=dev,local
+   ```
 
+## AWS Deployment
 
-## Setup & Deployment (ACD/azd)
+Deploy all DynamoDB tables, OpenSearch domain, ECR repository, CloudWatch log group, ECS Fargate cluster/task definition, and least-privilege IAM roles via [`infra/template.yaml`](infra/template.yaml):
 
-Clone the repository:
-
-```shell
-git clone https://github.com/TheovanKraay/multi-agent-spring-ai.git
-cd multi-agent-spring-ai
+```bash
+aws cloudformation deploy \
+  --template-file infra/template.yaml \
+  --stack-name multiagent-spring-ai-dev \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides EnvironmentName=dev
 ```
 
-### 1. Authenticate to Azure
+See [docs/OPERATIONS.md](docs/OPERATIONS.md) for model lifecycle notes, cost posture, and OIDC CI/CD setup.
 
-```shell
-az login
-azd auth login
+## API Reference
+
+| Method & Path | Purpose | Auth |
+| --- | --- | --- |
+| `POST /api/chat/sessions` | Create a new chat session | Authenticated |
+| `GET /api/chat/sessions` | List current user's sessions | Authenticated |
+| `GET /api/chat/sessions/{id}/messages?lastN=50` | Fetch ordered transcript messages | Authenticated (owner) |
+| `POST /api/chat/sessions/{id}/completion?input=...` | Non-streaming completion (`ChatReply`) | Authenticated (owner, rate-limited) |
+| `POST /api/chat/sessions/{id}/stream?input=...` | SSE streaming (`agent`, `token`, `pending-action`, `done`, `error`) | Authenticated (owner, rate-limited) |
+| `DELETE /api/chat/sessions/{id}` | Delete transcript, memory, and session | Authenticated (owner) |
+| `GET /api/profile` / `PUT /api/profile` | Read/update E.164 phone & notification preference | Authenticated |
+| `POST /api/payments/stripe/webhook` | Stripe Checkout webhook (signature-verified) | Public (Stripe-Signature) |
+| `GET /actuator/health/**`, `GET /actuator/info` | Liveness/readiness & app info | Public |
+
+## Configuration Reference (`app.*`)
+
+| Property | Default | Purpose |
+| --- | --- | --- |
+| `app.aws.region` | `us-east-1` | AWS region for Bedrock, DynamoDB, SES/SNS |
+| `app.aws.dynamo-db-endpoint` | `""` | Optional local DynamoDB endpoint override |
+| `app.dynamodb.tables.*` | `ChatSession`, `ChatMemory`, `ChatTranscript`, `PendingAction`, `Product`, `Customer`, `Inventory`, `Order`, `NotificationOutbox` | DynamoDB table names |
+| `app.vector.dimensions` | `1024` | Embedding dimensions (validated at startup) |
+| `app.vector.index-name` | `products` | OpenSearch vector index name |
+| `app.memory.max-messages` | `20` | LLM context window size |
+| `app.search.top-k` | `3` | Vector search top-K |
+| `app.search.similarity-threshold` | `0.0` | Optional minimum similarity score |
+| `app.agents.max-handoffs` | `2` | Maximum agent transfers per turn |
+| `app.seed.batch-size` / `batch-delay-ms` / `initial-stock` | `50` / `5000` / `25` | Seeding batching and initial inventory |
+| `app.security.default-tenant` | `default` | Fallback tenant when OIDC `tid` claim absent |
+| `app.security.anonymous-demo` | `false` | Non-prod cookie-based demo auth (blocked on `prod`) |
+| `app.rate-limit.requests-per-minute` | `20` | Per-user Bucket4j completion rate limit |
+| `app.chat.max-input-chars` / `max-tokens` | `2000` / `1024` | Input length cap and response token cap |
+| `app.catalog.currency` | `USD` | ISO currency code for catalogue/orders |
+| `app.refund.window-days` / `restock-on-refund` | `30` / `true` | Refund eligibility window and restock policy |
+| `app.payments.provider` | `none` | `none` or `stripe` |
+| `app.notifications.provider` / `max-attempts` | `none` / `3` | `none` or `aws` (SES/SNS) and outbox retries |
+
+## Testing
+
+```bash
+# Backend + frontend build & all unit tests
+mvn -B -ntp clean verify
+
+# Frontend unit & XSS tests only
+cd frontend && npm test
 ```
 
-### 2. Provision all Azure resources (ACD/azd)
-
-Run the following to deploy all infrastructure (Cosmos DB, OpenAI, Managed Identity, etc.) to a new environment:
-
-```shell
-azd up
-```
-
-You will be prompted for a location (e.g. eastus) and an environment name (e.g. dev, test, prod, etc). This will:
-
-- Create a new resource group and all required Azure resources using Bicep (see `infra/`)
-- Deploy Cosmos DB with vector search enabled, OpenAI with correct models, and assign RBAC
-- Auto-detect your Azure user and set the OWNER tag
-- **Generate `src/main/resources/application.properties` with the correct endpoints and deployment names for your environment**
-
-> **Tip:** You can deploy to multiple environments (e.g. dev, test, prod) by running `azd up` with different environment names.
-
-### 3. Build the application
-
-```shell
-mvn clean package -DskipTests
-```
-
-### 4. Run the application
-
-```shell
-java -jar target/multi-agent-spring-ai-cosmos-1.0-exec.jar
-```
-
-### 5. Load sample data
-
-```shell
-java -jar target/multiagent-dataloader.jar
-```
-
-### 6. Test the app
-
-- Swagger UI: http://localhost:8080/swagger-ui/index.html
-- Web UI: http://localhost:8080
-- CLI: `java -jar target/multiagent-cli.jar`
-
----
-
-## About `application.properties`
-
-- The file `src/main/resources/application.properties` is **auto-generated** by the `azd up` postprovision hook with the correct values for your environment.
-- The file is **gitignored**. Do not commit secrets or environment-specific values.
-- An example template is provided as `application.properties.example`.
-- To run locally without azd, copy the example and fill in your own values.
-
----
-
-## Azure Credential Delegation (ACD) and RBAC
-
-This sample uses [DefaultAzureCredential](https://learn.microsoft.com/java/api/overview/azure/identity-readme?view=azure-java-stable#authenticate-a-user-assigned-managed-identity-with-defaultazurecredential) for all Azure SDK authentication. The Bicep and azd deployment will:
-
-- Assign a managed identity to the app
-- Grant RBAC data plane access to Cosmos DB and OpenAI
-- Tag all resources with the OWNER (auto-detected from your Azure account)
-
-**No connection strings or keys are required.**
-
-If you need to run locally as a different user, ensure you have the correct RBAC roles assigned in the Azure Portal or via CLI.
+## Origin & Attribution
+Originally adapted from the Azure Cosmos DB / Spring AI multi-agent sample (MIT License; `AgentRouting.java` derived from Spring AI's routing pattern under Apache-2.0), migrated to AWS (Amazon Bedrock, DynamoDB, OpenSearch, SES/SNS) and hardened for security, domain integrity, and streaming UX.
