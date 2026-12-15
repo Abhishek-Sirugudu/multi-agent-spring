@@ -8,6 +8,7 @@ import com.cosmos.multiagent.api.tools.NotifyCustomer;
 import com.cosmos.multiagent.api.tools.OrderItem;
 import com.cosmos.multiagent.api.tools.ProductSearch;
 import com.cosmos.multiagent.api.tools.RefundItem;
+import com.cosmos.multiagent.security.PromptShield;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -69,8 +70,9 @@ class AgentOrchestratorTest {
         when(chatSession.getActiveAgent("s1", "u1", "default"))
                 .thenReturn("Product", "Sales", "Refunds", "Product");
 
+        PromptShield shield = input -> true;
         AgentOrchestrator orchestrator = new AgentOrchestrator(
-                registry, chatSession, chatTranscript, chatMemory, fakeModel, 2);
+                registry, chatSession, chatTranscript, chatMemory, fakeModel, shield, 2, 1024);
 
         ChatReply reply = orchestrator.handleUserInput("help", "s1", "u1", "default");
 
