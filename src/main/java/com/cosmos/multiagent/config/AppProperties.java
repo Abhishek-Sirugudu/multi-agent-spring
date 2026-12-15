@@ -9,6 +9,8 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
+import java.util.List;
+
 @Validated
 @ConfigurationProperties(prefix = "app")
 public record AppProperties(
@@ -22,14 +24,22 @@ public record AppProperties(
         Security security,
         RateLimit rateLimit,
         Chat chat,
-        Safety safety) {
+        Safety safety,
+        Catalog catalog,
+        Refund refund,
+        Payments payments,
+        Notifications notifications) {
 
     public AppProperties {
-        if (seed == null) seed = new Seed(50, 5000L);
+        if (seed == null) seed = new Seed(50, 5000L, 25);
         if (security == null) security = new Security("default", false);
         if (rateLimit == null) rateLimit = new RateLimit(20);
         if (chat == null) chat = new Chat(2000, 1024);
         if (safety == null) safety = new Safety(false);
+        if (catalog == null) catalog = new Catalog("USD");
+        if (refund == null) refund = new Refund(30, List.of("DEFECTIVE", "WRONG_ITEM", "NOT_AS_DESCRIBED", "CHANGED_MIND"), true);
+        if (payments == null) payments = new Payments("none", "", "", "http://localhost:8080/payment/success", "http://localhost:8080/payment/cancel");
+        if (notifications == null) notifications = new Notifications("none", "", 3);
     }
 
     public record Aws(
@@ -48,16 +58,20 @@ public record AppProperties(
                 @NotBlank String chatTranscript,
                 @NotBlank String pendingAction,
                 @NotBlank String product,
-                @NotBlank String user,
-                @NotBlank String purchaseHistory) {
+                @NotBlank String customer,
+                @NotBlank String inventory,
+                @NotBlank String order,
+                @NotBlank String notificationOutbox) {
             public Tables {
                 if (chatSession == null || chatSession.isBlank()) chatSession = "ChatSession";
                 if (chatMemory == null || chatMemory.isBlank()) chatMemory = "ChatMemory";
                 if (chatTranscript == null || chatTranscript.isBlank()) chatTranscript = "ChatTranscript";
                 if (pendingAction == null || pendingAction.isBlank()) pendingAction = "PendingAction";
                 if (product == null || product.isBlank()) product = "Product";
-                if (user == null || user.isBlank()) user = "User";
-                if (purchaseHistory == null || purchaseHistory.isBlank()) purchaseHistory = "PurchaseHistory";
+                if (customer == null || customer.isBlank()) customer = "Customer";
+                if (inventory == null || inventory.isBlank()) inventory = "Inventory";
+                if (order == null || order.isBlank()) order = "Order";
+                if (notificationOutbox == null || notificationOutbox.isBlank()) notificationOutbox = "NotificationOutbox";
             }
         }
     }
@@ -94,10 +108,12 @@ public record AppProperties(
 
     public record Seed(
             @Min(1) int batchSize,
-            @Min(0) long batchDelayMs) {
+            @Min(0) long batchDelayMs,
+            @Min(0) int initialStock) {
         public Seed {
             if (batchSize <= 0) batchSize = 50;
             if (batchDelayMs < 0) batchDelayMs = 5000L;
+            if (initialStock <= 0) initialStock = 25;
         }
     }
 
@@ -125,5 +141,46 @@ public record AppProperties(
     }
 
     public record Safety(boolean promptShieldsEnabled) {
+    }
+
+    public record Catalog(@NotBlank String currency) {
+        public Catalog {
+            if (currency == null || currency.isBlank()) currency = "USD";
+        }
+    }
+
+    public record Refund(
+            @Min(1) int windowDays,
+            List<String> allowedReasons,
+            boolean restockOnRefund) {
+        public Refund {
+            if (windowDays <= 0) windowDays = 30;
+            if (allowedReasons == null || allowedReasons.isEmpty()) {
+                allowedReasons = List.of("DEFECTIVE", "WRONG_ITEM", "NOT_AS_DESCRIBED", "CHANGED_MIND");
+            }
+        }
+    }
+
+    public record Payments(
+            @NotBlank String provider,
+            String stripeSecretKey,
+            String stripeWebhookSecret,
+            String successUrl,
+            String cancelUrl) {
+        public Payments {
+            if (provider == null || provider.isBlank()) provider = "none";
+            if (successUrl == null || successUrl.isBlank()) successUrl = "http://localhost:8080/payment/success";
+            if (cancelUrl == null || cancelUrl.isBlank()) cancelUrl = "http://localhost:8080/payment/cancel";
+        }
+    }
+
+    public record Notifications(
+            @NotBlank String provider,
+            String sesFromAddress,
+            @Min(1) int maxAttempts) {
+        public Notifications {
+            if (provider == null || provider.isBlank()) provider = "none";
+            if (maxAttempts <= 0) maxAttempts = 3;
+        }
     }
 }

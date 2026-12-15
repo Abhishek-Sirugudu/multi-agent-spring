@@ -108,10 +108,10 @@ Resources:
         - AttributeName: id
           KeyType: HASH
 
-  UserTable:
+  CustomerTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: User
+      TableName: Customer
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: userId
@@ -120,21 +120,52 @@ Resources:
         - AttributeName: userId
           KeyType: HASH
 
-  PurchaseHistoryTable:
+  InventoryTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: PurchaseHistory
+      TableName: Inventory
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  OrderTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Order
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: userId
           AttributeType: S
-        - AttributeName: id
+        - AttributeName: orderId
           AttributeType: S
       KeySchema:
         - AttributeName: userId
           KeyType: HASH
-        - AttributeName: id
+        - AttributeName: orderId
           KeyType: RANGE
+
+  NotificationOutboxTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: NotificationOutbox
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: outboxId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: outboxId
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttlEpoch
+        Enabled: true
 
   ProductVectorDomain:
     Type: AWS::OpenSearchService::Domain
@@ -224,8 +255,16 @@ Resources:
                   - !GetAtt ChatTranscriptTable.Arn
                   - !GetAtt PendingActionTable.Arn
                   - !GetAtt ProductTable.Arn
-                  - !GetAtt UserTable.Arn
-                  - !GetAtt PurchaseHistoryTable.Arn
+                  - !GetAtt CustomerTable.Arn
+                  - !GetAtt InventoryTable.Arn
+                  - !GetAtt OrderTable.Arn
+                  - !GetAtt NotificationOutboxTable.Arn
+              - Effect: Allow
+                Action:
+                  - ses:SendEmail
+                  - ses:SendRawEmail
+                  - sns:Publish
+                Resource: '*'
               - Effect: Allow
                 Action:
                   - es:ESHttpGet

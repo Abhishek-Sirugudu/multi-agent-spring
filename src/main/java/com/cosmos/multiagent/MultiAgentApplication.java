@@ -11,9 +11,11 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication(scanBasePackages = "com.cosmos.multiagent")
 @EnableConfigurationProperties(AppProperties.class)
+@EnableScheduling
 public class MultiAgentApplication {
 
     private static final Logger logger = LoggerFactory.getLogger(MultiAgentApplication.class);
