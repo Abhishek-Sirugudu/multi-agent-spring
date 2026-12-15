@@ -6,6 +6,10 @@ import com.cosmos.multiagent.config.AppProperties;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.ConsumptionProbe;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -18,9 +22,22 @@ public class RateLimitService {
 
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
     private final int requestsPerMinute;
+    private final Counter rejectionsCounter;
 
     public RateLimitService(AppProperties props) {
         this.requestsPerMinute = props.rateLimit().requestsPerMinute();
+        this.rejectionsCounter = null;
+    }
+
+    @Autowired
+    public RateLimitService(AppProperties props, ObjectProvider<MeterRegistry> meterRegistry) {
+        this.requestsPerMinute = props.rateLimit().requestsPerMinute();
+        MeterRegistry registry = meterRegistry.getIfAvailable();
+        this.rejectionsCounter = registry != null
+                ? Counter.builder("multiagent.rate_limit.rejections")
+                        .description("Number of rate-limited completion requests")
+                        .register(registry)
+                : null;
     }
 
     public void checkOrThrow(String userId) {
@@ -32,6 +49,9 @@ public class RateLimitService {
                 .build());
         ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
         if (!probe.isConsumed()) {
+            if (rejectionsCounter != null) {
+                rejectionsCounter.increment();
+            }
             long waitSeconds = Math.max(1L, TimeUnit.NANOSECONDS.toSeconds(probe.getNanosToWaitForRefill()));
             throw new RateLimitExceededException(waitSeconds);
         }

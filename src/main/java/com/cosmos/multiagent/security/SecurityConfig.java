@@ -46,6 +46,7 @@ public class SecurityConfig {
                                 "/*.gif",
                                 "/favicon.png",
                                 "/actuator/health/**",
+                                "/actuator/info",
                                 "/api/payments/stripe/webhook"
                         ).permitAll()
                         .requestMatchers("/api/**").authenticated()

@@ -4,7 +4,6 @@ package com.cosmos.multiagent.api;
 
 import com.cosmos.multiagent.agent.memory.DynamoDbChatMemoryRepository;
 import com.cosmos.multiagent.config.AppProperties;
-import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -44,11 +43,6 @@ public class MultiAgentConfig {
         return DynamoDbEnhancedClient.builder()
                 .dynamoDbClient(dynamoDbClient)
                 .build();
-    }
-
-    @Bean
-    public ObservationRegistry observationRegistry() {
-        return ObservationRegistry.create();
     }
 
     @Bean

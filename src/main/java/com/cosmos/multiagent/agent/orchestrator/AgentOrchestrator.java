@@ -12,6 +12,7 @@ import com.cosmos.multiagent.security.PromptShield;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
@@ -98,43 +100,50 @@ public class AgentOrchestrator {
     }
 
     public ChatReply handleUserInput(String input, String sessionId, String userId, String tenantId) {
-        logger.info("Handling input for session id: {}", sessionId);
+        MDC.put("sessionId", sessionId);
+        MDC.put("correlationId", UUID.randomUUID().toString());
+        try {
+            logger.info("Handling input for session id: {}", sessionId);
 
-        if (promptShield != null && !promptShield.isSafe(input)) {
-            throw new IllegalArgumentException("Input blocked by safety policy");
-        }
-
-        String activeAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
-        AgentTransfer agentTransfer = new AgentTransfer(chatSession, sessionId, userId, tenantId);
-
-        boolean firstTurn = "unknown".equals(activeAgent);
-        if (firstTurn) {
-            activeAgent = routeInitialAgent(input, sessionId, userId, tenantId);
-            summarizeAsync(input, sessionId, userId, tenantId);
-        }
-
-        int hops = 0;
-        String currentAgent = activeAgent;
-        String lastResponse;
-        while (true) {
-            lastResponse = runAgentOnce(currentAgent, input, sessionId, userId, tenantId, agentTransfer);
-
-            String nextAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
-            if (nextAgent.equals(currentAgent)) {
-                break;
+            if (promptShield != null && !promptShield.isSafe(input)) {
+                throw new IllegalArgumentException("Input blocked by safety policy");
             }
-            if (++hops >= maxHandoffs) {
-                logger.warn("Reached max handoffs ({}) for session {}; stopping", maxHandoffs, sessionId);
-                break;
-            }
-            logger.info("Agent transfer during processing (hop {}): {} -> {}", hops, currentAgent, nextAgent);
-            currentAgent = nextAgent;
-        }
 
-        String finalText = lastResponse != null ? lastResponse : "";
-        chatTranscript.appendTurn(tenantId, userId, sessionId, input, currentAgent, finalText);
-        chatSession.patchSessionPreview(sessionId, userId, tenantId, finalText);
-        return new ChatReply(sessionId, currentAgent, finalText, Instant.now());
+            String activeAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
+            AgentTransfer agentTransfer = new AgentTransfer(chatSession, sessionId, userId, tenantId);
+
+            boolean firstTurn = "unknown".equals(activeAgent);
+            if (firstTurn) {
+                activeAgent = routeInitialAgent(input, sessionId, userId, tenantId);
+                summarizeAsync(input, sessionId, userId, tenantId);
+            }
+
+            int hops = 0;
+            String currentAgent = activeAgent;
+            String lastResponse;
+            while (true) {
+                lastResponse = runAgentOnce(currentAgent, input, sessionId, userId, tenantId, agentTransfer);
+
+                String nextAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
+                if (nextAgent.equals(currentAgent)) {
+                    break;
+                }
+                if (++hops >= maxHandoffs) {
+                    logger.warn("Reached max handoffs ({}) for session {}; stopping", maxHandoffs, sessionId);
+                    break;
+                }
+                logger.info("Agent transfer during processing (hop {}): {} -> {}", hops, currentAgent, nextAgent);
+                currentAgent = nextAgent;
+            }
+
+            String finalText = lastResponse != null ? lastResponse : "";
+            chatTranscript.appendTurn(tenantId, userId, sessionId, input, currentAgent, finalText);
+            chatSession.patchSessionPreview(sessionId, userId, tenantId, finalText);
+            return new ChatReply(sessionId, currentAgent, finalText, Instant.now());
+        } finally {
+            MDC.remove("sessionId");
+            MDC.remove("correlationId");
+        }
     }
 
     public Flux<ServerSentEvent<String>> streamUserInput(String input, String sessionId, String userId, String tenantId) {
