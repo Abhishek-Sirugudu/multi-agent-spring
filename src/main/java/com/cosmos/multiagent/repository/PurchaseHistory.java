@@ -2,22 +2,21 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.repository;
 
-import com.azure.spring.data.cosmos.core.mapping.Container;
-import com.azure.spring.data.cosmos.core.mapping.PartitionKey;
-import org.springframework.format.annotation.DateTimeFormat;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbPartitionKey;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbSortKey;
 
-@Container
+@DynamoDbBean
 public class PurchaseHistory {
-    String id;
 
-    public String getUserId() {
-        return userId;
-    }
+    private String id;
+    private String userId;
+    private String dateOfPurchase;
+    private String dateOfRefund;
+    private String itemId;
+    private String amount;
 
-    public void setUserId(String userId) {
-        this.userId = userId;
-    }
-
+    @DynamoDbSortKey
     public String getId() {
         return id;
     }
@@ -26,12 +25,29 @@ public class PurchaseHistory {
         this.id = id;
     }
 
+    @DynamoDbPartitionKey
+    public String getUserId() {
+        return userId;
+    }
+
+    public void setUserId(String userId) {
+        this.userId = userId;
+    }
+
     public String getDateOfPurchase() {
         return dateOfPurchase;
     }
 
     public void setDateOfPurchase(String dateOfPurchase) {
         this.dateOfPurchase = dateOfPurchase;
+    }
+
+    public String getDateOfRefund() {
+        return dateOfRefund;
+    }
+
+    public void setDateOfRefund(String dateOfRefund) {
+        this.dateOfRefund = dateOfRefund;
     }
 
     public String getItemId() {
@@ -49,22 +65,4 @@ public class PurchaseHistory {
     public void setAmount(String amount) {
         this.amount = amount;
     }
-
-    @PartitionKey
-    String userId;
-    // date of purchase
-    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-    String dateOfPurchase;
-
-    public String getDateOfRefund() {
-        return dateOfRefund;
-    }
-
-    public void setDateOfRefund(String dateOfRefund) {
-        this.dateOfRefund = dateOfRefund;
-    }
-
-    String dateOfRefund;
-    String itemId;
-    String amount;
 }

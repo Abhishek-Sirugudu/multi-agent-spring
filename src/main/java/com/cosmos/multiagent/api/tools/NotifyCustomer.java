@@ -2,8 +2,8 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.api.tools;
 
-import com.azure.cosmos.models.PartitionKey;
 import com.cosmos.multiagent.repository.UsersRepository;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
 
@@ -11,34 +11,33 @@ public class NotifyCustomer {
 
     private final UsersRepository usersRepository;
 
-    private static final org.slf4j.Logger logger = LoggerFactory.getLogger(NotifyCustomer.class);
+    private static final Logger logger = LoggerFactory.getLogger(NotifyCustomer.class);
 
     public NotifyCustomer(UsersRepository usersRepository) {
         this.usersRepository = usersRepository;
     }
 
     @Tool(description = "Notify a customer via email or phone")
-    public String notifyCustomer(Integer userId, String method) {
-        logger.info("Calling notifyCustomer() tool");
+    public String notifyCustomer(String userId, String method) {
+        logger.info("Calling notifyCustomer() tool for userId={}, method={}", userId, method);
         try {
-            return usersRepository.findById(userId.toString(), new PartitionKey(userId.toString()))
+            return usersRepository.findByUserId(userId)
                     .map(user -> {
                         String email = user.getEmail();
                         String phone = user.getPhone();
 
-                        if ("email".equalsIgnoreCase(method) && email != null && !email.isEmpty()) {
-                            return String.format("Emailed customer %s a notification.", email);
-                        } else if ("phone".equalsIgnoreCase(method) && phone != null && !phone.isEmpty()) {
-                            return String.format("Texted customer %s a notification.", phone);
+                        if ("email".equalsIgnoreCase(method) && email != null && !email.isBlank()) {
+                            return String.format("Sent email notification to user ID %s.", userId);
+                        } else if ("phone".equalsIgnoreCase(method) && phone != null && !phone.isBlank()) {
+                            return String.format("Sent phone notification to user ID %s.", userId);
                         } else {
-                            return String.format("No %s contact available for user ID %d.", method, userId);
+                            return String.format("No %s contact available for user ID %s.", method, userId);
                         }
                     })
-                    .orElse(String.format("User ID %d not found.", userId));
-
+                    .orElse(String.format("User ID %s not found.", userId));
         } catch (Exception e) {
-            return String.format("An error occurred during notification: %s", e.getMessage());
+            logger.error("Error notifying customer userId={}", userId, e);
+            return "An error occurred while sending the notification.";
         }
     }
-
 }

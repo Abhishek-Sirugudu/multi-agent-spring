@@ -2,24 +2,20 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.repository;
 
-import com.azure.spring.data.cosmos.core.mapping.Container;
-import com.azure.spring.data.cosmos.core.mapping.PartitionKey;
-import org.springframework.data.annotation.Id;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
+import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbPartitionKey;
 
-@Container
+@DynamoDbBean
 public class Product {
-    // Constructors
-    public Product() {}
 
-    @Id
-    @PartitionKey
     private String id;
-
     private String content;
-
     private Metadata metadata;
 
-    // Getters and setters
+    public Product() {
+    }
+
+    @DynamoDbPartitionKey
     public String getId() {
         return id;
     }
@@ -44,7 +40,7 @@ public class Product {
         this.metadata = metadata;
     }
 
-    // Nested metadata class
+    @DynamoDbBean
     public static class Metadata {
 
         private String productId;
@@ -52,7 +48,8 @@ public class Product {
         private String category;
         private String productName;
 
-        public Metadata() {}
+        public Metadata() {
+        }
 
         public Metadata(String productId, String price, String category, String productName) {
             this.productId = productId;
@@ -94,4 +91,3 @@ public class Product {
         }
     }
 }
-

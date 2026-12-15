@@ -2,13 +2,40 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.repository;
 
-import com.azure.spring.data.cosmos.repository.CosmosRepository;
+import com.cosmos.multiagent.config.AppProperties;
 import org.springframework.stereotype.Repository;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
 
 import java.util.List;
 
 @Repository
-public interface PurchaseHistoryRepository extends CosmosRepository<PurchaseHistory, String> {
-    List<PurchaseHistory> findByUserId(String userId);
-    List<PurchaseHistory> findByItemId(String itemId);
+public class PurchaseHistoryRepository {
+
+    private final DynamoDbTable<PurchaseHistory> table;
+
+    public PurchaseHistoryRepository(DynamoDbEnhancedClient enhancedClient, AppProperties props) {
+        this.table = enhancedClient.table(
+                props.dynamodb().tables().purchaseHistory(),
+                TableSchema.fromBean(PurchaseHistory.class));
+    }
+
+    public PurchaseHistory save(PurchaseHistory purchaseHistory) {
+        table.putItem(purchaseHistory);
+        return purchaseHistory;
+    }
+
+    public List<PurchaseHistory> findByUserId(String userId) {
+        QueryConditional keyMatch = QueryConditional.keyEqualTo(Key.builder().partitionValue(userId).build());
+        return table.query(keyMatch).items().stream().toList();
+    }
+
+    public List<PurchaseHistory> findByUserIdAndItemId(String userId, String itemId) {
+        return findByUserId(userId).stream()
+                .filter(p -> itemId != null && itemId.equals(p.getItemId()))
+                .toList();
+    }
 }

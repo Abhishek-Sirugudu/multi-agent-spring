@@ -2,62 +2,46 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.api;
 
-import com.azure.core.credential.TokenCredential;
-import com.azure.cosmos.CosmosAsyncClient;
-import com.azure.cosmos.CosmosClientBuilder;
-import com.azure.identity.DefaultAzureCredentialBuilder;
-import com.azure.spring.ai.chat.memory.repository.cosmosdb.CosmosDBChatMemoryRepository;
-import com.azure.spring.ai.chat.memory.repository.cosmosdb.CosmosDBChatMemoryRepositoryConfig;
-import com.azure.spring.ai.vectorstore.cosmosdb.CosmosDBVectorStore;
-import com.azure.spring.data.cosmos.config.AbstractCosmosConfiguration;
-import com.azure.spring.data.cosmos.config.CosmosConfig;
-import com.azure.spring.data.cosmos.repository.config.EnableCosmosRepositories;
-import com.azure.spring.data.cosmos.core.ResponseDiagnostics;
-import com.azure.spring.data.cosmos.core.ResponseDiagnosticsProcessor;
+import com.cosmos.multiagent.agent.memory.DynamoDbChatMemoryRepository;
+import com.cosmos.multiagent.config.AppProperties;
 import io.micrometer.observation.ObservationRegistry;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.embedding.EmbeddingModel;
-import org.springframework.ai.embedding.TokenCountBatchingStrategy;
-import org.springframework.ai.vectorstore.VectorStore;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.lang.Nullable;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClientBuilder;
 
-import java.util.List;
+import java.net.URI;
 
 @Configuration
-@EnableCosmosRepositories(basePackages = "com.cosmos.multiagent.repository")
-public class MultiAgentConfig extends AbstractCosmosConfiguration {
+public class MultiAgentConfig {
 
-    private static final org.slf4j.Logger logger = LoggerFactory.getLogger(MultiAgentConfig.class);
-
-    @Value("${spring.cloud.azure.cosmos.endpoint}")
-    private String cosmosEndpoint;
-
-    @Value("${spring.cloud.azure.cosmos.database.name}")
-    private String databaseName;
-
-    @Value("${spring.cloud.azure.cosmos.queryMetricsEnabled}")
-    private boolean queryMetricsEnabled;
-
-    @Value("${spring.cloud.azure.cosmos.responseDiagnosticsEnabled}")
-    private static boolean responseDiagnosticsEnabled;
+    private static final Logger logger = LoggerFactory.getLogger(MultiAgentConfig.class);
 
     @Bean
-    public TokenCredential tokenCredential() {
-        return new DefaultAzureCredentialBuilder().build();
+    public DynamoDbClient dynamoDbClient(AppProperties props) {
+        DynamoDbClientBuilder builder = DynamoDbClient.builder()
+                .region(Region.of(props.aws().region()))
+                .credentialsProvider(DefaultCredentialsProvider.create());
+        String endpoint = props.aws().dynamoDbEndpoint();
+        if (endpoint != null && !endpoint.isBlank()) {
+            builder.endpointOverride(URI.create(endpoint));
+        }
+        return builder.build();
     }
 
-    // Single CosmosAsyncClient shared between Spring Data Cosmos and Spring AI
     @Bean
-    public CosmosAsyncClient cosmosAsyncClient() {
-        return new CosmosClientBuilder()
-                .endpoint(cosmosEndpoint)
-                .credential(new DefaultAzureCredentialBuilder().build())
-                .contentResponseOnWriteEnabled(true)
-                .buildAsyncClient();
+    public DynamoDbEnhancedClient dynamoDbEnhancedClient(DynamoDbClient dynamoDbClient) {
+        return DynamoDbEnhancedClient.builder()
+                .dynamoDbClient(dynamoDbClient)
+                .build();
     }
 
     @Bean
@@ -66,54 +50,27 @@ public class MultiAgentConfig extends AbstractCosmosConfiguration {
     }
 
     @Bean
-    public CosmosConfig cosmosConfig() {
-        return CosmosConfig.builder()
-                .responseDiagnosticsProcessor(new ResponseDiagnosticsProcessorImplementation())
-                .enableQueryMetrics(queryMetricsEnabled)
-                .build();
-    }
-
-    @Override
-    protected String getDatabaseName() {
-        return this.databaseName;
+    public ChatMemoryRepository chatMemoryRepository(
+            DynamoDbEnhancedClient enhancedClient,
+            AppProperties props) {
+        return new DynamoDbChatMemoryRepository(enhancedClient, props);
     }
 
     @Bean
-    public ChatMemoryRepository chatMemoryRepository(CosmosAsyncClient cosmosAsyncClient) {
-        CosmosDBChatMemoryRepositoryConfig config = CosmosDBChatMemoryRepositoryConfig.builder()
-                .withCosmosClient(cosmosAsyncClient)
-                .withDatabaseName(databaseName)
-                .withContainerName("ChatMemory")
-                .withPartitionKeyPath("/conversationId")
-                .build();
-        return CosmosDBChatMemoryRepository.create(config);
-    }
-
-    @Bean
-    public VectorStore vectorStore(
-            ObservationRegistry observationRegistry,
-            CosmosAsyncClient cosmosAsyncClient,
-            EmbeddingModel embeddingModel) {
-
-        return CosmosDBVectorStore.builder(cosmosAsyncClient, embeddingModel)
-                .databaseName("MultiAgentDB")
-                .containerName("Product")
-                .metadataFields(List.of("product_id"))
-                .partitionKeyPath("/id")
-                .vectorDimensions(1536)
-                .vectorStoreThroughput(1000)
-                .batchingStrategy(new TokenCountBatchingStrategy())
-                .observationRegistry(observationRegistry)
-                .build();
-    }
-
-    private static class ResponseDiagnosticsProcessorImplementation implements ResponseDiagnosticsProcessor {
-
-        @Override
-        public void processResponseDiagnostics(@Nullable ResponseDiagnostics responseDiagnostics) {
-            if (responseDiagnosticsEnabled == true) {
-                logger.info("Response Diagnostics {}", responseDiagnostics);
+    public ApplicationRunner checkEmbeddingDimensions(EmbeddingModel embeddingModel, AppProperties props) {
+        return args -> {
+            try {
+                int actual = embeddingModel.dimensions();
+                int expected = props.vector().dimensions();
+                if (actual != expected) {
+                    throw new IllegalStateException("Embedding model returns " + actual
+                            + " dimensions but vector store is configured for " + expected);
+                }
+            } catch (IllegalStateException e) {
+                throw e;
+            } catch (Exception e) {
+                logger.warn("Skipping startup embedding dimension check: {}", e.getMessage());
             }
-        }
+        };
     }
 }

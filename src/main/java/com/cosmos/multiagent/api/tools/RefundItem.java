@@ -4,6 +4,7 @@ package com.cosmos.multiagent.api.tools;
 
 import com.cosmos.multiagent.repository.PurchaseHistory;
 import com.cosmos.multiagent.repository.PurchaseHistoryRepository;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
 
@@ -16,7 +17,7 @@ public class RefundItem {
 
     private final PurchaseHistoryRepository purchaseHistoryRepository;
 
-    private static final org.slf4j.Logger logger = LoggerFactory.getLogger(RefundItem.class);
+    private static final Logger logger = LoggerFactory.getLogger(RefundItem.class);
 
     public RefundItem(PurchaseHistoryRepository purchaseHistoryRepository) {
         this.purchaseHistoryRepository = purchaseHistoryRepository;
@@ -24,26 +25,29 @@ public class RefundItem {
 
     @Tool(description = "Refund an item")
     public String refundItem(String userId, String itemId) {
-        logger.info("Called refundItem() tool");
+        logger.info("Called refundItem() tool for userId={}, itemId={}", userId, itemId);
         try {
-            List<PurchaseHistory> results = purchaseHistoryRepository.findByItemId(itemId);
-            PurchaseHistory purchasedItem = results.isEmpty() ? null : results.get(0);
-            if (results != null) {
-                String dateOfRefund = DateTimeFormatter.ISO_OFFSET_DATE_TIME
-                        .withZone(ZoneOffset.UTC)
-                        .format(Instant.now());
-                purchasedItem.setDateOfRefund(dateOfRefund);
-                purchaseHistoryRepository.save(purchasedItem);
-                return String.format(
-                        "Refund processed for product %s for user ID %s. Item ID: %s.",
-                        purchasedItem.getItemId(), userId, itemId);
-            } else {
-                return String.format("Item ID %s not found in purchase history.", itemId);
+            List<PurchaseHistory> results = purchaseHistoryRepository.findByUserIdAndItemId(userId, itemId);
+            PurchaseHistory purchasedItem = results.stream()
+                    .filter(p -> p.getDateOfRefund() == null)
+                    .findFirst()
+                    .orElse(null);
+
+            if (purchasedItem == null) {
+                return String.format("No refundable purchase of item ID %s was found for user ID %s.", itemId, userId);
             }
 
+            String dateOfRefund = DateTimeFormatter.ISO_OFFSET_DATE_TIME
+                    .withZone(ZoneOffset.UTC)
+                    .format(Instant.now());
+            purchasedItem.setDateOfRefund(dateOfRefund);
+            purchaseHistoryRepository.save(purchasedItem);
+            return String.format(
+                    "Refund processed for product %s for user ID %s. Order ID: %s.",
+                    purchasedItem.getItemId(), userId, purchasedItem.getId());
         } catch (Exception e) {
-            logger.error("Error ordering item: ", e);
-            return "An error occurred during order placement: " + e.getMessage();
+            logger.error("Error processing refund for userId={}, itemId={}", userId, itemId, e);
+            return "An error occurred while processing the refund.";
         }
     }
 }
