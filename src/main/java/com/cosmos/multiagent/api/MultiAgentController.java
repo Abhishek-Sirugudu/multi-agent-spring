@@ -3,6 +3,7 @@
 package com.cosmos.multiagent.api;
 
 import com.cosmos.multiagent.agent.models.ChatMessage;
+import com.cosmos.multiagent.agent.models.ChatReply;
 import com.cosmos.multiagent.agent.models.ChatSession;
 import com.cosmos.multiagent.agent.orchestrator.AgentOrchestrator;
 import org.springframework.ai.chat.messages.Message;
@@ -20,7 +21,7 @@ public class MultiAgentController {
     private MultiAgentService multiAgentService;
 
     @PostMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}/completion")
-    public List<Message> completion(
+    public ChatReply completion(
             @RequestParam String input,
             @PathVariable String userId,
             @PathVariable String tenantId,

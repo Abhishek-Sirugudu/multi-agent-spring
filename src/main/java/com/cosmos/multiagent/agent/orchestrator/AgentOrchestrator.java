@@ -4,6 +4,7 @@ package com.cosmos.multiagent.agent.orchestrator;
 
 import com.cosmos.multiagent.agent.Agent;
 import com.cosmos.multiagent.agent.memory.DynamoDbChatSession;
+import com.cosmos.multiagent.agent.models.ChatReply;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -13,6 +14,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.model.ChatModel;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -48,7 +50,7 @@ public class AgentOrchestrator {
         agents.put(agent.name(), agent);
     }
 
-    public List<Message> handleUserInput(String input, String sessionId, String userId, String tenantId) {
+    public ChatReply handleUserInput(String input, String sessionId, String userId, String tenantId) {
         logger.info("Handling input for session id: {}", sessionId);
 
         String activeAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
@@ -66,8 +68,9 @@ public class AgentOrchestrator {
 
         int hops = 0;
         String currentAgent = activeAgent;
+        String lastResponse = "";
         while (true) {
-            runAgentOnce(currentAgent, input, sessionId, agentTransfer);
+            lastResponse = runAgentOnce(currentAgent, input, sessionId, agentTransfer);
 
             String nextAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
             if (nextAgent.equals(currentAgent)) {
@@ -82,10 +85,10 @@ public class AgentOrchestrator {
             currentAgent = nextAgent;
         }
 
-        return new ArrayList<>();
+        return new ChatReply(sessionId, currentAgent, lastResponse != null ? lastResponse : "", Instant.now());
     }
 
-    private void runAgentOnce(String agentName, String input, String sessionId, AgentTransfer agentTransfer) {
+    private String runAgentOnce(String agentName, String input, String sessionId, AgentTransfer agentTransfer) {
         logger.info("Agent to use: {}", agentName);
         Agent agent = agents.get(agentName);
         if (agent == null) {
@@ -96,7 +99,7 @@ public class AgentOrchestrator {
         List<Object> tools = new ArrayList<>(agent.tools());
         tools.add(agentTransfer);
 
-        ChatClient.builder(chatModel)
+        String content = ChatClient.builder(chatModel)
                 .build()
                 .prompt()
                 .system(agent.systemPrompt())
@@ -104,7 +107,7 @@ public class AgentOrchestrator {
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory)
                                 .order(Integer.MIN_VALUE)
                                 .build())
-                        .param("chat_memory_conversation_id", sessionId))
+                        .param(ChatMemory.CONVERSATION_ID, sessionId))
                 .user(input)
                 .tools(tools.toArray())
                 .call()
@@ -119,6 +122,7 @@ public class AgentOrchestrator {
                 chatMemory.add(sessionId, messages);
             }
         }
+        return content;
     }
 
     private void deduplicateUserMessageBeforeHandoff(String sessionId) {
@@ -132,8 +136,19 @@ public class AgentOrchestrator {
     }
 
     public String summarize(String userMessage) {
-        String promptText = "Summarize this message in 4-6 words as a session title: " + userMessage;
-        String response = chatClient.prompt(promptText).call().content();
-        return response != null ? response.replaceAll("[\"\n]", "").trim() : "New Session";
+        try {
+            String promptText = "Summarize this message in 4-6 words as a session title: " + userMessage;
+            String response = chatClient.prompt(promptText).call().content();
+            if (response != null && !response.isBlank()) {
+                return response.replaceAll("[\"\n]", "").trim();
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to summarize session title; falling back to truncated input: {}", e.getMessage());
+        }
+        if (userMessage == null || userMessage.isBlank()) {
+            return "New Session";
+        }
+        String trimmed = userMessage.trim();
+        return trimmed.length() > 40 ? trimmed.substring(0, 40) : trimmed;
     }
 }
