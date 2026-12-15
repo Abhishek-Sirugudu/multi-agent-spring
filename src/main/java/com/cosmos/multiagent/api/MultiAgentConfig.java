@@ -7,7 +7,9 @@ import com.cosmos.multiagent.config.AppProperties;
 import io.micrometer.observation.ObservationRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
@@ -54,6 +56,14 @@ public class MultiAgentConfig {
             DynamoDbEnhancedClient enhancedClient,
             AppProperties props) {
         return new DynamoDbChatMemoryRepository(enhancedClient, props);
+    }
+
+    @Bean
+    public ChatMemory chatMemory(ChatMemoryRepository chatMemoryRepository, AppProperties props) {
+        return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(chatMemoryRepository)
+                .maxMessages(props.memory().maxMessages())
+                .build();
     }
 
     @Bean

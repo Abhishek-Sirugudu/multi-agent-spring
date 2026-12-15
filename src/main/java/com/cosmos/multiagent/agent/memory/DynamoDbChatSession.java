@@ -6,6 +6,7 @@ import com.cosmos.multiagent.agent.models.ChatSession;
 import com.cosmos.multiagent.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
@@ -16,6 +17,7 @@ import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 import java.util.List;
 import java.util.UUID;
 
+@Component
 public class DynamoDbChatSession {
 
     private static final Logger logger = LoggerFactory.getLogger(DynamoDbChatSession.class);
@@ -88,7 +90,7 @@ public class DynamoDbChatSession {
     public String getActiveAgent(String sessionId, String userId, String tenantId) {
         ChatSession session = table.getItem(itemKey(tenantId, userId, sessionId));
         if (session == null) {
-            throw new IllegalArgumentException("Session not found: " + sessionId);
+            throw new SessionNotFoundException(sessionId);
         }
         return session.getActiveAgent();
     }

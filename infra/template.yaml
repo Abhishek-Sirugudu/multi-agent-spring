@@ -61,6 +61,22 @@ Resources:
         - AttributeName: conversationId
           KeyType: HASH
 
+  ChatTranscriptTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ChatTranscript
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: seq
+          AttributeType: N
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: seq
+          KeyType: RANGE
+
   ProductTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -186,6 +202,7 @@ Resources:
                 Resource:
                   - !GetAtt ChatSessionTable.Arn
                   - !GetAtt ChatMemoryTable.Arn
+                  - !GetAtt ChatTranscriptTable.Arn
                   - !GetAtt ProductTable.Arn
                   - !GetAtt UserTable.Arn
                   - !GetAtt PurchaseHistoryTable.Arn
