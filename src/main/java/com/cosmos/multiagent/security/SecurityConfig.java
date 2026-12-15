@@ -39,7 +39,8 @@ public class SecurityConfig {
                                 "/*.png",
                                 "/*.gif",
                                 "/favicon.png",
-                                "/actuator/health/**"
+                                "/actuator/health/**",
+                                "/api/payments/stripe/webhook"
                         ).permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().authenticated()
@@ -47,6 +48,7 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
                         .csrfTokenRequestHandler(csrfHandler)
+                        .ignoringRequestMatchers("/api/payments/stripe/webhook")
                 )
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) -> {
