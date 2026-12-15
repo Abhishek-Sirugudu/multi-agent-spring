@@ -6,6 +6,10 @@ import com.cosmos.multiagent.agent.models.ChatMessage;
 import com.cosmos.multiagent.agent.models.ChatReply;
 import com.cosmos.multiagent.agent.models.ChatSession;
 import com.cosmos.multiagent.agent.orchestrator.AgentOrchestrator;
+import com.cosmos.multiagent.config.AppProperties;
+import com.cosmos.multiagent.security.CurrentUser;
+import com.cosmos.multiagent.security.RateLimitService;
+import com.cosmos.multiagent.security.SessionAccessService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -15,45 +19,60 @@ import java.util.List;
 public class MultiAgentController {
 
     private final MultiAgentService multiAgentService;
+    private final SessionAccessService sessionAccessService;
+    private final RateLimitService rateLimitService;
+    private final int maxInputChars;
 
-    public MultiAgentController(MultiAgentService multiAgentService) {
+    public MultiAgentController(
+            MultiAgentService multiAgentService,
+            SessionAccessService sessionAccessService,
+            RateLimitService rateLimitService,
+            AppProperties props) {
         this.multiAgentService = multiAgentService;
+        this.sessionAccessService = sessionAccessService;
+        this.rateLimitService = rateLimitService;
+        this.maxInputChars = props.chat().maxInputChars();
     }
 
-    @PostMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}/completion")
-    public ChatReply completion(
-            @RequestParam String input,
-            @PathVariable String userId,
-            @PathVariable String tenantId,
-            @PathVariable String sessionId) {
-        AgentOrchestrator orchestrator = multiAgentService.getOrchestrator();
-        return orchestrator.handleUserInput(input, sessionId, userId, tenantId);
+    @PostMapping("/sessions")
+    public String createSession(CurrentUser currentUser) {
+        return multiAgentService.getChatSessionId(currentUser.userId(), currentUser.tenantId());
     }
 
-    @PostMapping("/tenant/{tenantId}/user/{userId}/session")
-    public String createSession(@PathVariable String userId, @PathVariable String tenantId) {
-        return multiAgentService.getChatSessionId(userId, tenantId);
+    @GetMapping("/sessions")
+    public List<ChatSession> getSessions(CurrentUser currentUser) {
+        return multiAgentService.getChatSessions(currentUser.userId(), currentUser.tenantId());
     }
 
-    @GetMapping("/tenant/{tenantId}/user/{userId}/sessions")
-    public List<ChatSession> getSessions(@PathVariable String userId, @PathVariable String tenantId) {
-        return multiAgentService.getChatSessions(userId, tenantId);
-    }
-
-    @GetMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}/messages")
+    @GetMapping("/sessions/{id}/messages")
     public List<ChatMessage> getSession(
-            @PathVariable String userId,
-            @PathVariable String tenantId,
-            @PathVariable String sessionId,
-            @RequestParam(defaultValue = "50") int lastN) {
-        return multiAgentService.getChatMessages(tenantId, userId, sessionId, lastN);
+            @PathVariable String id,
+            @RequestParam(defaultValue = "50") int lastN,
+            CurrentUser currentUser) {
+        sessionAccessService.requireOwned(id, currentUser);
+        return multiAgentService.getChatMessages(currentUser.tenantId(), currentUser.userId(), id, lastN);
     }
 
-    @DeleteMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}")
-    public void deleteSession(
-            @PathVariable String userId,
-            @PathVariable String tenantId,
-            @PathVariable String sessionId) {
-        multiAgentService.deleteSession(tenantId, userId, sessionId);
+    @PostMapping("/sessions/{id}/completion")
+    public ChatReply completion(
+            @PathVariable String id,
+            @RequestParam String input,
+            CurrentUser currentUser) {
+        if (input == null || input.isBlank()) {
+            throw new IllegalArgumentException("Input must not be blank");
+        }
+        if (input.length() > maxInputChars) {
+            throw new IllegalArgumentException("Input exceeds maximum length of " + maxInputChars + " characters");
+        }
+        rateLimitService.checkOrThrow(currentUser.userId());
+        sessionAccessService.requireOwned(id, currentUser);
+        AgentOrchestrator orchestrator = multiAgentService.getOrchestrator();
+        return orchestrator.handleUserInput(input, id, currentUser.userId(), currentUser.tenantId());
+    }
+
+    @DeleteMapping("/sessions/{id}")
+    public void deleteSession(@PathVariable String id, CurrentUser currentUser) {
+        sessionAccessService.requireOwned(id, currentUser);
+        multiAgentService.deleteSession(currentUser.tenantId(), currentUser.userId(), id);
     }
 }

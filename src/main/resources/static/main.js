@@ -5,11 +5,20 @@ const cloakStyle = document.createElement('style');
 cloakStyle.innerHTML = '[v-cloak] { display: none; }';
 document.head.appendChild(cloakStyle);
 
-const CONTEXT_MESSAGE_COUNT = 5;
 const DEFAULT_GREETING_MESSAGE = "Hello! How can I assist you today?";
-const API_URL = '/api/chat';
-const API_HEADER = { "Content-Type": "application/json" };
-const TENANT_ID = "default";
+const API_URL = '/api/chat/sessions';
+
+function getXsrfToken() {
+  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
+function apiHeaders() {
+  const headers = { "Content-Type": "application/json" };
+  const xsrf = getXsrfToken();
+  if (xsrf) headers["X-XSRF-TOKEN"] = xsrf;
+  return headers;
+}
 
 var app = new Vue({
   el: '#main',
@@ -18,12 +27,10 @@ var app = new Vue({
       data: [],
       activeChatId: null,
       job: {}
-    },
-    userId: null
+    }
   },
   created: async function () {
     console.log("Vue app created");
-    await this.initUserId();
     await this.loadSessions();
   },
   methods: {
@@ -42,22 +49,13 @@ var app = new Vue({
       const time = day.toLocaleTimeString('en-US', { hour12: true, hour: 'numeric', minute: 'numeric', second: 'numeric' });
       return `${date}, ${time}`;
     },
-    initUserId: async function () {
-      try {
-        const res = await fetch('https://api.ipify.org?format=json');
-        const data = await res.json();
-        this.userId = data.ip.replace(/\./g, '-');
-      } catch {
-        this.userId = "anonymous";
-      }
-    },
     loadSessions: async function () {
-      const res = await fetch(`${API_URL}/tenant/${TENANT_ID}/user/${this.userId}/sessions`);
+      const res = await fetch(API_URL, { credentials: "same-origin" });
       if (!res.ok) return;
 
       const sessions = await res.json();
       for (let session of sessions) {
-        const messageRes = await fetch(`${API_URL}/tenant/${TENANT_ID}/user/${this.userId}/session/${session.sessionId}/messages?lastN=50`);
+        const messageRes = await fetch(`${API_URL}/${session.sessionId}/messages?lastN=50`, { credentials: "same-origin" });
         const messages = messageRes.ok ? await messageRes.json() : [];
 
         this.chatHistory.data.push({
@@ -65,10 +63,10 @@ var app = new Vue({
           title: session.name || "New chat",
           timestamp: Date.now(),
           messages: Array.isArray(messages) ? messages.map(m => ({
-              sender: m.role === 'user' ? 'human' : 'bot',
-              text: m.role !== 'user' ? `**${m.role} Agent**: ${m.text}` : m.text,
-              timestamp: Date.now()
-            })) : []
+            sender: m.role === 'user' ? 'human' : 'bot',
+            text: m.role !== 'user' ? `**${m.role} Agent**: ${m.text}` : m.text,
+            timestamp: Date.now()
+          })) : []
         });
       }
 
@@ -83,10 +81,12 @@ var app = new Vue({
       setTimeout(() => this.scrollThreadToBottom(), 0);
     },
     newChat: async function () {
-      const res = await fetch(`${API_URL}/tenant/${TENANT_ID}/user/${this.userId}/session`, {
+      const res = await fetch(API_URL, {
         method: "POST",
-        headers: API_HEADER
+        headers: apiHeaders(),
+        credentials: "same-origin"
       });
+      if (!res.ok) return;
       const sessionId = await res.text();
       const timestamp = Date.now();
       const newChat = {
@@ -130,13 +130,14 @@ var app = new Vue({
       this.chatHistory.job[id] = this.chatHistory.job[id] ?? [];
       this.chatHistory.job[id].push("processing");
 
-      await fetch(`${API_URL}/tenant/${TENANT_ID}/user/${this.userId}/session/${id}/completion?input=${encodeURIComponent(userInput)}`, {
+      await fetch(`${API_URL}/${id}/completion?input=${encodeURIComponent(userInput)}`, {
         method: "POST",
-        headers: API_HEADER
+        headers: apiHeaders(),
+        credentials: "same-origin"
       });
 
       try {
-        const res = await fetch(`${API_URL}/tenant/${TENANT_ID}/user/${this.userId}/session/${id}/messages?lastN=50`);
+        const res = await fetch(`${API_URL}/${id}/messages?lastN=50`, { credentials: "same-origin" });
         if (res.ok) {
           const messages = await res.json();
           const chat = this.chatHistory.data.find(chat => chat.id === id);
@@ -164,32 +165,28 @@ var app = new Vue({
         this.sendMessage();
       }
     },
-
     removeChat: async function (id) {
       try {
-        await fetch(`${API_URL}/tenant/${TENANT_ID}/user/${this.userId}/session/${id}`, {
+        await fetch(`${API_URL}/${id}`, {
           method: "DELETE",
-          headers: API_HEADER
+          headers: apiHeaders(),
+          credentials: "same-origin"
         });
-    
-        // Update chat history locally
+
         this.chatHistory.data = this.chatHistory.data.filter(chat => chat.id !== id);
-    
+
         if (this.chatHistory.activeChatId === id) {
           this.chatHistory.activeChatId = this.chatHistory.data.length
             ? this.chatHistory.data[0].id
             : null;
         }
-    
-        // Wait a moment, then reload the page so the UI refreshes
+
         setTimeout(() => {
           window.location.reload();
         }, 100);
-    
       } catch (err) {
         console.warn("Failed to delete session:", err);
       }
-    },
-    
+    }
   }
 });
