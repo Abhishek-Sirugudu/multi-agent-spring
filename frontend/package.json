@@ -11,7 +11,7 @@
   "dependencies": {
     "dompurify": "3.2.4",
     "marked": "15.0.7",
-    "vue": "3.5.13"
+    "vue": "3.5.47"
   },
   "devDependencies": {
     "@types/dompurify": "3.2.0",
