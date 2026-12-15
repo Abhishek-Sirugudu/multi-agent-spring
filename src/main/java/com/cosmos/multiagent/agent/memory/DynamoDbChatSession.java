@@ -15,6 +15,7 @@ import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
 import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Component
@@ -85,6 +86,10 @@ public class DynamoDbChatSession {
         } catch (DynamoDbException e) {
             logger.error("Failed to patch session name for session {}: {}", sessionId, e.getMessage());
         }
+    }
+
+    public Optional<ChatSession> findOwnedSession(String sessionId, String userId, String tenantId) {
+        return Optional.ofNullable(table.getItem(itemKey(tenantId, userId, sessionId)));
     }
 
     public String getActiveAgent(String sessionId, String userId, String tenantId) {
