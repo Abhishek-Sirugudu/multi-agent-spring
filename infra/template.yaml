@@ -2,15 +2,32 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   AWS infrastructure for multi-agent-spring-ai:
   DynamoDB tables (ChatSession, ChatMemory, Product, User, PurchaseHistory),
-  Amazon OpenSearch Service domain for product vector search, and IAM role for Bedrock + DynamoDB + OpenSearch.
+  Amazon OpenSearch Service domain, ECR repository, CloudWatch Logs,
+  ECS Fargate cluster/task definition, and IAM roles for keyless Bedrock + DynamoDB + OpenSearch access.
 
 Parameters:
   EnvironmentName:
     Type: String
     Default: dev
+    AllowedValues: [dev, staging, prod]
   OpenSearchInstanceType:
     Type: String
     Default: t3.small.search
+    Description: Instance type for OpenSearch (use t3.small.search for dev, r6g.large.search+ for prod)
+  BedrockChatModel:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+  BedrockEmbeddingModel:
+    Type: String
+    Default: amazon.titan-embed-text-v2:0
+  VectorDimensions:
+    Type: Number
+    Default: 1024
+  PublicNetworkAccess:
+    Type: String
+    Default: Enabled
+    AllowedValues: [Enabled, Disabled]
+    Description: Set to Disabled in production and pair with VPC PrivateLink endpoints
 
 Resources:
   ChatSessionTable:
@@ -28,6 +45,9 @@ Resources:
           KeyType: HASH
         - AttributeName: sessionId
           KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
   ChatMemoryTable:
     Type: AWS::DynamoDB::Table
@@ -100,6 +120,38 @@ Resources:
       DomainEndpointOptions:
         EnforceHTTPS: true
 
+  AppEcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub 'multiagent-spring-ai-${EnvironmentName}'
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/multiagent-spring-ai-${EnvironmentName}'
+      RetentionInDays: 30
+
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub 'multiagent-cluster-${EnvironmentName}'
+
+  EcsTaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'multiagent-ecs-exec-${EnvironmentName}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
   MultiAgentAppRole:
     Type: AWS::IAM::Role
     Properties:
@@ -109,9 +161,7 @@ Resources:
         Statement:
           - Effect: Allow
             Principal:
-              Service:
-                - ecs-tasks.amazonaws.com
-                - ec2.amazonaws.com
+              Service: ecs-tasks.amazonaws.com
             Action: sts:AssumeRole
       Policies:
         - PolicyName: MultiAgentBedrockDynamoOpenSearch
@@ -148,10 +198,66 @@ Resources:
                   - es:ESHttpHead
                 Resource: !Sub '${ProductVectorDomain.Arn}/*'
 
+  AppTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub 'multiagent-app-${EnvironmentName}'
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '512'
+      Memory: '1024'
+      ExecutionRoleArn: !GetAtt EcsTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt MultiAgentAppRole.Arn
+      ContainerDefinitions:
+        - Name: multiagent-app
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${AppEcrRepository}:latest'
+          PortMappings:
+            - ContainerPort: 8080
+              Protocol: tcp
+          Environment:
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: SPRING_AI_BEDROCK_AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: SPRING_AI_BEDROCK_CONVERSE_CHAT_ENABLED
+              Value: 'true'
+            - Name: SPRING_AI_BEDROCK_CONVERSE_CHAT_MODEL
+              Value: !Ref BedrockChatModel
+            - Name: SPRING_AI_BEDROCK_CONVERSE_CHAT_TEMPERATURE
+              Value: '0.7'
+            - Name: SPRING_AI_BEDROCK_TITAN_EMBEDDING_MODEL
+              Value: !Ref BedrockEmbeddingModel
+            - Name: SPRING_AI_VECTORSTORE_OPENSEARCH_AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: SPRING_AI_VECTORSTORE_OPENSEARCH_AWS_HOST
+              Value: !GetAtt ProductVectorDomain.DomainEndpoint
+            - Name: SPRING_AI_VECTORSTORE_OPENSEARCH_AWS_SERVICE_NAME
+              Value: es
+            - Name: SPRING_AI_VECTORSTORE_OPENSEARCH_INITIALIZE_SCHEMA
+              Value: 'true'
+            - Name: APP_AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: APP_VECTOR_DIMENSIONS
+              Value: !Ref VectorDimensions
+            - Name: APP_VECTOR_INDEX_NAME
+              Value: products
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AppLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ecs
+
 Outputs:
+  EcrRepositoryUri:
+    Description: ECR repository URI for pushing the container image
+    Value: !GetAtt AppEcrRepository.RepositoryUri
+  EcsClusterArn:
+    Description: ECS cluster ARN
+    Value: !GetAtt EcsCluster.Arn
   OpenSearchEndpoint:
     Description: OpenSearch domain endpoint
     Value: !GetAtt ProductVectorDomain.DomainEndpoint
   MultiAgentAppRoleArn:
-    Description: IAM role ARN for the application
+    Description: IAM role ARN for the ECS task
     Value: !GetAtt MultiAgentAppRole.Arn
