@@ -17,7 +17,14 @@ public record AppProperties(
         @Valid @NotNull Vector vector,
         @Valid @NotNull Memory memory,
         @Valid @NotNull Search search,
-        @Valid @NotNull Agents agents) {
+        @Valid @NotNull Agents agents,
+        Seed seed) {
+
+    public AppProperties {
+        if (seed == null) {
+            seed = new Seed(50, 5000L);
+        }
+    }
 
     public record Aws(
             @NotBlank String region,
@@ -34,12 +41,14 @@ public record AppProperties(
         public record Tables(
                 @NotBlank String chatSession,
                 @NotBlank String chatMemory,
+                @NotBlank String chatTranscript,
                 @NotBlank String product,
                 @NotBlank String user,
                 @NotBlank String purchaseHistory) {
             public Tables {
                 if (chatSession == null || chatSession.isBlank()) chatSession = "ChatSession";
                 if (chatMemory == null || chatMemory.isBlank()) chatMemory = "ChatMemory";
+                if (chatTranscript == null || chatTranscript.isBlank()) chatTranscript = "ChatTranscript";
                 if (product == null || product.isBlank()) product = "Product";
                 if (user == null || user.isBlank()) user = "User";
                 if (purchaseHistory == null || purchaseHistory.isBlank()) purchaseHistory = "PurchaseHistory";
@@ -64,9 +73,11 @@ public record AppProperties(
     }
 
     public record Search(
-            @Min(1) int topK) {
+            @Min(1) int topK,
+            double similarityThreshold) {
         public Search {
             if (topK <= 0) topK = 3;
+            if (similarityThreshold < 0.0) similarityThreshold = 0.0;
         }
     }
 
@@ -74,6 +85,15 @@ public record AppProperties(
             @Min(1) int maxHandoffs) {
         public Agents {
             if (maxHandoffs <= 0) maxHandoffs = 2;
+        }
+    }
+
+    public record Seed(
+            @Min(1) int batchSize,
+            @Min(0) long batchDelayMs) {
+        public Seed {
+            if (batchSize <= 0) batchSize = 50;
+            if (batchDelayMs < 0) batchDelayMs = 5000L;
         }
     }
 }

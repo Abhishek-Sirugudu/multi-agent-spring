@@ -4,6 +4,7 @@ package com.cosmos.multiagent.agent.orchestrator;
 
 import com.cosmos.multiagent.agent.memory.DynamoDbChatSession;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +34,8 @@ public class AgentTransfer {
     }
 
     @Tool(description = "Transfer agent to another agent")
-    String transferAgent(String agentName) {
+    public String transferAgent(
+            @ToolParam(description = "Target agent name from getRoutableAgents()") String agentName) {
         if (agentName == null || routableAgents.stream().noneMatch(a -> a.equalsIgnoreCase(agentName.trim()))) {
             return "Invalid target agent '" + agentName + "'. Available agents: " + routableAgents;
         }

@@ -7,12 +7,15 @@ import com.cosmos.multiagent.repository.PurchaseHistoryRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
+@Component
 public class RefundItem {
 
     private final PurchaseHistoryRepository purchaseHistoryRepository;
@@ -24,7 +27,9 @@ public class RefundItem {
     }
 
     @Tool(description = "Refund an item")
-    public String refundItem(String userId, String itemId) {
+    public String refundItem(
+            @ToolParam(description = "Customer user ID") String userId,
+            @ToolParam(description = "Product / item ID to refund") String itemId) {
         logger.info("Called refundItem() tool for userId={}, itemId={}", userId, itemId);
         try {
             List<PurchaseHistory> results = purchaseHistoryRepository.findByUserIdAndItemId(userId, itemId);

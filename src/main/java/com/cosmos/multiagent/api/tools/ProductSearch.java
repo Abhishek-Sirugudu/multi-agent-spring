@@ -2,36 +2,64 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.api.tools;
 
+import com.cosmos.multiagent.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
+@Component
 public class ProductSearch {
     private static final Logger logger = LoggerFactory.getLogger(ProductSearch.class);
 
     private final VectorStore vectorStore;
     private final int topK;
+    private final double similarityThreshold;
 
-    public ProductSearch(VectorStore vectorStore, int topK) {
+    public ProductSearch(VectorStore vectorStore, AppProperties props) {
         this.vectorStore = vectorStore;
-        this.topK = topK;
+        this.topK = props.search().topK();
+        this.similarityThreshold = props.search().similarityThreshold();
     }
 
     @Tool(description = "Search for a product in the vector store by text query")
-    String productSearch(String searchText) {
+    public String productSearch(
+            @ToolParam(description = "Natural-language product search query") String searchText) {
         logger.info("Called productSearch() tool");
-        List<Document> results = this.vectorStore
-                .similaritySearch(SearchRequest.builder().query(searchText).topK(topK).build());
-        results.forEach(result -> logger.debug("Matched product document id: {}", result.getId()));
+        SearchRequest.Builder requestBuilder = SearchRequest.builder()
+                .query(searchText)
+                .topK(topK);
+        if (similarityThreshold > 0.0) {
+            requestBuilder.similarityThreshold(similarityThreshold);
+        }
+        List<Document> results = this.vectorStore.similaritySearch(requestBuilder.build());
         if (results.isEmpty()) {
-            logger.info("No results found.");
+            logger.info("No product results found.");
             return "No results found.";
         }
-        return results.toString();
+        String formatted = results.stream()
+                .map(ProductSearch::formatDocument)
+                .collect(Collectors.joining("\n---\n"));
+        logger.debug("Product search results:\n{}", formatted);
+        return formatted;
+    }
+
+    private static String formatDocument(Document doc) {
+        Map<String, Object> meta = doc.getMetadata();
+        String id = meta != null && meta.get("productId") != null ? String.valueOf(meta.get("productId")) : doc.getId();
+        String name = meta != null && meta.get("productName") != null ? String.valueOf(meta.get("productName")) : "";
+        String category = meta != null && meta.get("category") != null ? String.valueOf(meta.get("category")) : "";
+        String price = meta != null && meta.get("price") != null ? String.valueOf(meta.get("price")) : "";
+        String description = doc.getText() != null ? doc.getText() : "";
+        return String.format("Product ID: %s | Name: %s | Category: %s | Price: %s%n%s",
+                id, name, category, price, description);
     }
 }

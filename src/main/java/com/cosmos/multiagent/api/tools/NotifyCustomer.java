@@ -6,7 +6,10 @@ import com.cosmos.multiagent.repository.UsersRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.stereotype.Component;
 
+@Component
 public class NotifyCustomer {
 
     private final UsersRepository usersRepository;
@@ -18,7 +21,9 @@ public class NotifyCustomer {
     }
 
     @Tool(description = "Notify a customer via email or phone")
-    public String notifyCustomer(String userId, String method) {
+    public String notifyCustomer(
+            @ToolParam(description = "Customer user ID") String userId,
+            @ToolParam(description = "Notification method: email or phone") String method) {
         logger.info("Calling notifyCustomer() tool for userId={}, method={}", userId, method);
         try {
             return usersRepository.findByUserId(userId)
