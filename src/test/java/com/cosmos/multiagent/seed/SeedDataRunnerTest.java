@@ -1,0 +1,46 @@
+package com.cosmos.multiagent.seed;
+
+import com.cosmos.multiagent.config.AppProperties;
+import com.cosmos.multiagent.repository.ProductRepository;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.VectorStore;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@ExtendWith(MockitoExtension.class)
+class SeedDataRunnerTest {
+
+    @Mock
+    private VectorStore vectorStore;
+
+    @Mock
+    private ProductRepository productRepository;
+
+    @Test
+    void productDocumentIdsAreDeterministicAcrossLoads() throws Exception {
+        AppProperties props = new AppProperties(
+                new AppProperties.Aws("us-east-1", ""),
+                new AppProperties.DynamoDb(new AppProperties.DynamoDb.Tables(
+                        "ChatSession", "ChatMemory", "ChatTranscript", "Product", "User", "PurchaseHistory")),
+                new AppProperties.Vector(1024, "products"),
+                new AppProperties.Memory(20),
+                new AppProperties.Search(3, 0.0),
+                new AppProperties.Agents(2),
+                new AppProperties.Seed(50, 0));
+
+        SeedDataRunner runner = new SeedDataRunner(vectorStore, productRepository, props);
+
+        List<String> firstIds = runner.loadProductDocuments().stream().map(Document::getId).toList();
+        List<String> secondIds = runner.loadProductDocuments().stream().map(Document::getId).toList();
+
+        assertThat(firstIds).hasSize(1000);
+        assertThat(firstIds).isEqualTo(secondIds);
+        assertThat(firstIds).doesNotHaveDuplicates();
+    }
+}
