@@ -21,21 +21,25 @@ public class MultiAgentController {
     private final MultiAgentService multiAgentService;
     private final SessionAccessService sessionAccessService;
     private final RateLimitService rateLimitService;
+    private final CustomerService customerService;
     private final int maxInputChars;
 
     public MultiAgentController(
             MultiAgentService multiAgentService,
             SessionAccessService sessionAccessService,
             RateLimitService rateLimitService,
+            CustomerService customerService,
             AppProperties props) {
         this.multiAgentService = multiAgentService;
         this.sessionAccessService = sessionAccessService;
         this.rateLimitService = rateLimitService;
+        this.customerService = customerService;
         this.maxInputChars = props.chat().maxInputChars();
     }
 
     @PostMapping("/sessions")
     public String createSession(CurrentUser currentUser) {
+        customerService.ensureCustomer(currentUser);
         return multiAgentService.getChatSessionId(currentUser.userId(), currentUser.tenantId());
     }
 

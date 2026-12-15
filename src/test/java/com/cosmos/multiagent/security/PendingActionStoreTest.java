@@ -59,16 +59,20 @@ class PendingActionStoreTest {
                 new AppProperties.Aws("us-east-1", ""),
                 new AppProperties.DynamoDb(new AppProperties.DynamoDb.Tables(
                         "ChatSession", "ChatMemory", "ChatTranscript", "PendingAction",
-                        "Product", "User", "PurchaseHistory")),
+                        "Product", "Customer", "Inventory", "Order", "NotificationOutbox")),
                 new AppProperties.Vector(1024, "products"),
                 new AppProperties.Memory(20),
                 new AppProperties.Search(3, 0.0),
                 new AppProperties.Agents(2),
-                new AppProperties.Seed(50, 0),
+                new AppProperties.Seed(50, 0, 25),
                 new AppProperties.Security("default", false),
                 new AppProperties.RateLimit(20),
                 new AppProperties.Chat(2000, 1024),
-                new AppProperties.Safety(false));
+                new AppProperties.Safety(false),
+                new AppProperties.Catalog("USD"),
+                new AppProperties.Refund(30, java.util.List.of("DEFECTIVE"), true),
+                new AppProperties.Payments("none", "", "", "http://localhost:8080/ok", "http://localhost:8080/cancel"),
+                new AppProperties.Notifications("none", "", 3));
         store = new PendingActionStore(enhancedClient, props);
     }
 

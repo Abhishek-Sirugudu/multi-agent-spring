@@ -51,6 +51,9 @@ class SecurityControllerTest {
     @MockitoBean
     private SessionAccessService sessionAccessService;
 
+    @MockitoBean
+    private com.cosmos.multiagent.api.CustomerService customerService;
+
     @Test
     void unauthenticatedApiReturns401() throws Exception {
         mockMvc.perform(get("/api/chat/sessions"))
