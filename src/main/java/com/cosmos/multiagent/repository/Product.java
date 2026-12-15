@@ -45,15 +45,17 @@ public class Product {
 
         private String productId;
         private String price;
+        private String currency;
         private String category;
         private String productName;
 
         public Metadata() {
         }
 
-        public Metadata(String productId, String price, String category, String productName) {
+        public Metadata(String productId, String price, String currency, String category, String productName) {
             this.productId = productId;
             this.price = price;
+            this.currency = currency;
             this.category = category;
             this.productName = productName;
         }
@@ -72,6 +74,14 @@ public class Product {
 
         public void setPrice(String price) {
             this.price = price;
+        }
+
+        public String getCurrency() {
+            return currency;
+        }
+
+        public void setCurrency(String currency) {
+            this.currency = currency;
         }
 
         public String getCategory() {
