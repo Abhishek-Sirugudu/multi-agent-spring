@@ -76,7 +76,10 @@ public class DynamoDbChatTranscript {
 
         int start = (lastN > 0 && all.size() > lastN) ? all.size() - lastN : 0;
         return all.subList(start, all.size()).stream()
-                .map(e -> new ChatMessage(e.getAgent() != null ? e.getAgent() : e.getRole(), e.getText()))
+                .map(e -> new ChatMessage(
+                        e.getAgent() != null ? e.getAgent() : e.getRole(),
+                        e.getText(),
+                        e.getTimestamp()))
                 .toList();
     }
 

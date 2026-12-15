@@ -10,7 +10,10 @@ import com.cosmos.multiagent.config.AppProperties;
 import com.cosmos.multiagent.security.CurrentUser;
 import com.cosmos.multiagent.security.RateLimitService;
 import com.cosmos.multiagent.security.SessionAccessService;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Flux;
 
 import java.util.List;
 
@@ -72,6 +75,23 @@ public class MultiAgentController {
         sessionAccessService.requireOwned(id, currentUser);
         AgentOrchestrator orchestrator = multiAgentService.getOrchestrator();
         return orchestrator.handleUserInput(input, id, currentUser.userId(), currentUser.tenantId());
+    }
+
+    @PostMapping(value = "/sessions/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> stream(
+            @PathVariable String id,
+            @RequestParam String input,
+            CurrentUser currentUser) {
+        if (input == null || input.isBlank()) {
+            throw new IllegalArgumentException("Input must not be blank");
+        }
+        if (input.length() > maxInputChars) {
+            throw new IllegalArgumentException("Input exceeds maximum length of " + maxInputChars + " characters");
+        }
+        rateLimitService.checkOrThrow(currentUser.userId());
+        sessionAccessService.requireOwned(id, currentUser);
+        return multiAgentService.getOrchestrator()
+                .streamUserInput(input, id, currentUser.userId(), currentUser.tenantId());
     }
 
     @DeleteMapping("/sessions/{id}")

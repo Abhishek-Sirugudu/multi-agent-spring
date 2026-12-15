@@ -2,31 +2,24 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.agent.models;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonProperty;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.MessageType;
-
-import java.util.HashMap;
-import java.util.Map;
-
-@JsonIgnoreProperties(ignoreUnknown = true)
-public class ChatMessage implements Message {
-
+public class ChatMessage {
     private String role;
-
-    @JsonProperty("text")
-    private String content;
+    private String text;
+    private String timestamp;
 
     public ChatMessage() {
     }
 
-    public ChatMessage(String role, String content) {
-        this.role = role;
-        this.content = content;
+    public ChatMessage(String role, String text) {
+        this(role, text, null);
     }
 
-    @JsonProperty("role")
+    public ChatMessage(String role, String text, String timestamp) {
+        this.role = role;
+        this.text = text;
+        this.timestamp = timestamp;
+    }
+
     public String getRole() {
         return role;
     }
@@ -35,27 +28,19 @@ public class ChatMessage implements Message {
         this.role = role;
     }
 
-    @Override
-    @com.fasterxml.jackson.annotation.JsonIgnore
     public String getText() {
-        return content;
+        return text;
     }
 
-    public String getContent() {
-        return content;
+    public void setText(String text) {
+        this.text = text;
     }
 
-    @Override
-    public Map<String, Object> getMetadata() {
-        Map<String, Object> metadata = new HashMap<>();
-        if (role != null && !role.isEmpty()) {
-            metadata.put("agent", role);
-        }
-        return metadata;
+    public String getTimestamp() {
+        return timestamp;
     }
 
-    @Override
-    public MessageType getMessageType() {
-        return MessageType.USER;
+    public void setTimestamp(String timestamp) {
+        this.timestamp = timestamp;
     }
 }

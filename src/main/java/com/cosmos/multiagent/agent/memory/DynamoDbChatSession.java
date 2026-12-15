@@ -52,6 +52,7 @@ public class DynamoDbChatSession {
         session.setSessionId(id);
         session.setActiveAgent("unknown");
         session.setName("New Session");
+        session.setUpdatedAt(java.time.Instant.now().toString());
         table.putItem(session);
         return id;
     }
@@ -81,10 +82,26 @@ public class DynamoDbChatSession {
                 return;
             }
             session.setName(sessionName);
+            session.setUpdatedAt(java.time.Instant.now().toString());
             table.updateItem(session);
             logger.info("Updated session name for session {}", sessionId);
         } catch (DynamoDbException e) {
             logger.error("Failed to patch session name for session {}: {}", sessionId, e.getMessage());
+        }
+    }
+
+    public void patchSessionPreview(String sessionId, String userId, String tenantId, String preview) {
+        try {
+            ChatSession session = table.getItem(itemKey(tenantId, userId, sessionId));
+            if (session == null) {
+                return;
+            }
+            String truncated = preview != null && preview.length() > 100 ? preview.substring(0, 100) + "..." : preview;
+            session.setLastMessagePreview(truncated);
+            session.setUpdatedAt(java.time.Instant.now().toString());
+            table.updateItem(session);
+        } catch (DynamoDbException e) {
+            logger.error("Failed to patch session preview for session {}: {}", sessionId, e.getMessage());
         }
     }
 

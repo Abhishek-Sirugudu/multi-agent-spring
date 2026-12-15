@@ -9,6 +9,7 @@ import com.cosmos.multiagent.agent.memory.DynamoDbChatTranscript;
 import com.cosmos.multiagent.agent.models.ChatReply;
 import com.cosmos.multiagent.config.AppProperties;
 import com.cosmos.multiagent.security.PromptShield;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -17,18 +18,25 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Component
 public class AgentOrchestrator {
 
     private static final Logger logger = LoggerFactory.getLogger(AgentOrchestrator.class);
+    private static final Pattern CONFIRM_TOKEN_PATTERN = Pattern.compile("Confirmation token:\\s*([a-fA-F0-9\\-]{36})");
 
     private static final String SAFETY_PREAMBLE = """
             SECURITY RULES:
@@ -44,6 +52,7 @@ public class AgentOrchestrator {
     private final ChatClient chatClient;
     private final AgentRouting agentRouting;
     private final PromptShield promptShield;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final int maxHandoffs;
     private final int maxTokens;
 
@@ -98,14 +107,10 @@ public class AgentOrchestrator {
         String activeAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
         AgentTransfer agentTransfer = new AgentTransfer(chatSession, sessionId, userId, tenantId);
 
-        if ("unknown".equals(activeAgent)) {
-            chatSession.patchSessionName(sessionId, userId, tenantId, summarize(input));
-            Map<String, String> routeDescriptions = new LinkedHashMap<>();
-            for (Agent agent : agentRegistry.getAll().values()) {
-                routeDescriptions.put(agent.name(), agent.description());
-            }
-            activeAgent = agentRouting.route(input, routeDescriptions);
-            chatSession.patchActiveAgent(sessionId, userId, tenantId, activeAgent);
+        boolean firstTurn = "unknown".equals(activeAgent);
+        if (firstTurn) {
+            activeAgent = routeInitialAgent(input, sessionId, userId, tenantId);
+            summarizeAsync(input, sessionId, userId, tenantId);
         }
 
         int hops = 0;
@@ -128,7 +133,121 @@ public class AgentOrchestrator {
 
         String finalText = lastResponse != null ? lastResponse : "";
         chatTranscript.appendTurn(tenantId, userId, sessionId, input, currentAgent, finalText);
+        chatSession.patchSessionPreview(sessionId, userId, tenantId, finalText);
         return new ChatReply(sessionId, currentAgent, finalText, Instant.now());
+    }
+
+    public Flux<ServerSentEvent<String>> streamUserInput(String input, String sessionId, String userId, String tenantId) {
+        if (promptShield != null && !promptShield.isSafe(input)) {
+            return Flux.just(sse("error", Map.of("code", "ERR_SAFETY", "message", "Input blocked by safety policy.")));
+        }
+
+        String activeAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
+        if ("unknown".equals(activeAgent)) {
+            activeAgent = routeInitialAgent(input, sessionId, userId, tenantId);
+            summarizeAsync(input, sessionId, userId, tenantId);
+        }
+
+        final String chosenAgent = activeAgent;
+        Agent agent = agentRegistry.get(chosenAgent);
+        if (agent == null) {
+            return Flux.just(sse("error", Map.of("code", "ERR_UNKNOWN_AGENT", "message", "Agent unavailable.")));
+        }
+
+        AgentTransfer agentTransfer = new AgentTransfer(chatSession, sessionId, userId, tenantId);
+        agentTransfer.setRoutableAgents(agent.routableAgents());
+        List<Object> tools = new ArrayList<>(agent.tools());
+        tools.add(agentTransfer);
+
+        StringBuilder buffer = new StringBuilder();
+        AtomicBoolean persisted = new AtomicBoolean(false);
+
+        Flux<ServerSentEvent<String>> agentEvent = Flux.just(sse("agent", Map.of("agent", chosenAgent)));
+        Flux<ServerSentEvent<String>> tokenStream = ChatClient.builder(chatModel)
+                .build()
+                .prompt()
+                .system(SAFETY_PREAMBLE + "\n" + agent.systemPrompt())
+                .options(ChatOptions.builder().maxTokens(maxTokens))
+                .advisors(spec -> spec
+                        .advisors(MessageChatMemoryAdvisor.builder(chatMemory)
+                                .order(Integer.MIN_VALUE)
+                                .build())
+                        .param(ChatMemory.CONVERSATION_ID, sessionId))
+                .user(input)
+                .tools(tools.toArray())
+                .toolContext(Map.of("userId", userId, "tenantId", tenantId))
+                .stream()
+                .content()
+                .map(delta -> {
+                    buffer.append(delta);
+                    return sse("token", Map.of("token", delta));
+                })
+                .concatWith(Flux.defer(() -> {
+                    String fullText = buffer.toString();
+                    String finalAgent = chatSession.getActiveAgent(sessionId, userId, tenantId);
+                    if (persisted.compareAndSet(false, true)) {
+                        chatTranscript.appendTurn(tenantId, userId, sessionId, input, finalAgent, fullText);
+                        chatSession.patchSessionPreview(sessionId, userId, tenantId, fullText);
+                    }
+                    List<ServerSentEvent<String>> tail = new ArrayList<>();
+                    if (!finalAgent.equals(chosenAgent)) {
+                        tail.add(sse("agent", Map.of("agent", finalAgent)));
+                    }
+                    Matcher tokenMatcher = CONFIRM_TOKEN_PATTERN.matcher(fullText);
+                    if (tokenMatcher.find()) {
+                        tail.add(sse("pending-action", Map.of(
+                                "token", tokenMatcher.group(1),
+                                "summary", "Please confirm this action")));
+                    }
+                    tail.add(sse("done", Map.of(
+                            "sessionId", sessionId,
+                            "agent", finalAgent,
+                            "text", fullText,
+                            "timestamp", Instant.now().toString())));
+                    return Flux.fromIterable(tail);
+                }))
+                .doOnCancel(() -> {
+                    if (persisted.compareAndSet(false, true)) {
+                        String partial = buffer.toString();
+                        String textToSave = partial.isBlank() ? "[cancelled]" : partial + "\n\n[cancelled]";
+                        chatTranscript.appendTurn(tenantId, userId, sessionId, input, chosenAgent, textToSave);
+                        chatSession.patchSessionPreview(sessionId, userId, tenantId, textToSave);
+                    }
+                })
+                .onErrorResume(ex -> {
+                    logger.error("Streaming error for session {}", sessionId, ex);
+                    return Flux.just(sse("error", Map.of("code", "ERR_STREAM", "message", "Unable to complete request.")));
+                });
+
+        return Flux.concat(agentEvent, tokenStream);
+    }
+
+    private String routeInitialAgent(String input, String sessionId, String userId, String tenantId) {
+        Map<String, String> routeDescriptions = new LinkedHashMap<>();
+        for (Agent agent : agentRegistry.getAll().values()) {
+            routeDescriptions.put(agent.name(), agent.description());
+        }
+        String activeAgent = agentRouting.route(input, routeDescriptions);
+        chatSession.patchActiveAgent(sessionId, userId, tenantId, activeAgent);
+        return activeAgent;
+    }
+
+    private void summarizeAsync(String input, String sessionId, String userId, String tenantId) {
+        CompletableFuture.runAsync(() -> {
+            String title = summarize(input);
+            chatSession.patchSessionName(sessionId, userId, tenantId, title);
+        });
+    }
+
+    private ServerSentEvent<String> sse(String event, Object payload) {
+        try {
+            return ServerSentEvent.<String>builder()
+                    .event(event)
+                    .data(objectMapper.writeValueAsString(payload))
+                    .build();
+        } catch (Exception e) {
+            return ServerSentEvent.<String>builder().event(event).data("{}").build();
+        }
     }
 
     private String runAgentOnce(
@@ -152,7 +271,7 @@ public class AgentOrchestrator {
                 .build()
                 .prompt()
                 .system(SAFETY_PREAMBLE + "\n" + agent.systemPrompt())
-                .options(ChatOptions.builder().maxTokens(maxTokens).build())
+                .options(ChatOptions.builder().maxTokens(maxTokens))
                 .advisors(spec -> spec
                         .advisors(MessageChatMemoryAdvisor.builder(chatMemory)
                                 .order(Integer.MIN_VALUE)

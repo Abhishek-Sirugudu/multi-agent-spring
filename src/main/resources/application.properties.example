@@ -1,3 +1,8 @@
+# Virtual Threads & Bedrock Timeouts
+spring.threads.virtual.enabled=true
+spring.ai.bedrock.aws.timeout=2m
+spring.ai.bedrock.aws.async-read-timeout=30s
+
 # AWS Region & Credentials (uses default AWS credential chain: env vars, ~/.aws/credentials, or IAM role)
 spring.ai.bedrock.aws.region=${AWS_REGION:us-east-1}
 

@@ -15,6 +15,8 @@ public class ChatSession {
     private String tenantId;
     private String name;
     private String activeAgent;
+    private String lastMessagePreview;
+    private String updatedAt;
 
     @DynamoDbPartitionKey
     public String getPk() {
@@ -72,6 +74,22 @@ public class ChatSession {
 
     public void setActiveAgent(String activeAgent) {
         this.activeAgent = activeAgent;
+    }
+
+    public String getLastMessagePreview() {
+        return lastMessagePreview;
+    }
+
+    public void setLastMessagePreview(String lastMessagePreview) {
+        this.lastMessagePreview = lastMessagePreview;
+    }
+
+    public String getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(String updatedAt) {
+        this.updatedAt = updatedAt;
     }
 
     @Override
