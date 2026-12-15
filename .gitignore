@@ -43,3 +43,6 @@ dependency-reduced-pom.xml
 src/main/resources/application.properties
 src/main/resources/application-local.properties
 .env
+frontend/node_modules/
+src/main/resources/static/assets/
+src/main/resources/static/index.html
