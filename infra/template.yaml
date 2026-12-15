@@ -1,0 +1,157 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  AWS infrastructure for multi-agent-spring-ai:
+  DynamoDB tables (ChatSession, ChatMemory, Product, User, PurchaseHistory),
+  Amazon OpenSearch Service domain for product vector search, and IAM role for Bedrock + DynamoDB + OpenSearch.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+  OpenSearchInstanceType:
+    Type: String
+    Default: t3.small.search
+
+Resources:
+  ChatSessionTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ChatSession
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sessionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sessionId
+          KeyType: RANGE
+
+  ChatMemoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ChatMemory
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: conversationId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: conversationId
+          KeyType: HASH
+
+  ProductTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Product
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  UserTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: User
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+
+  PurchaseHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: PurchaseHistory
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: id
+          KeyType: RANGE
+
+  ProductVectorDomain:
+    Type: AWS::OpenSearchService::Domain
+    Properties:
+      DomainName: !Sub 'multiagent-products-${EnvironmentName}'
+      EngineVersion: OpenSearch_2.15
+      ClusterConfig:
+        InstanceType: !Ref OpenSearchInstanceType
+        InstanceCount: 1
+      EBSOptions:
+        EBSEnabled: true
+        VolumeType: gp3
+        VolumeSize: 10
+      EncryptionAtRestOptions:
+        Enabled: true
+      NodeToNodeEncryptionOptions:
+        Enabled: true
+      DomainEndpointOptions:
+        EnforceHTTPS: true
+
+  MultiAgentAppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'multiagent-app-role-${EnvironmentName}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ecs-tasks.amazonaws.com
+                - ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: MultiAgentBedrockDynamoOpenSearch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                  - bedrock:Converse
+                  - bedrock:ConverseStream
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt ChatSessionTable.Arn
+                  - !GetAtt ChatMemoryTable.Arn
+                  - !GetAtt ProductTable.Arn
+                  - !GetAtt UserTable.Arn
+                  - !GetAtt PurchaseHistoryTable.Arn
+              - Effect: Allow
+                Action:
+                  - es:ESHttpGet
+                  - es:ESHttpPost
+                  - es:ESHttpPut
+                  - es:ESHttpDelete
+                  - es:ESHttpHead
+                Resource: !Sub '${ProductVectorDomain.Arn}/*'
+
+Outputs:
+  OpenSearchEndpoint:
+    Description: OpenSearch domain endpoint
+    Value: !GetAtt ProductVectorDomain.DomainEndpoint
+  MultiAgentAppRoleArn:
+    Description: IAM role ARN for the application
+    Value: !GetAtt MultiAgentAppRole.Arn
