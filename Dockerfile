@@ -9,7 +9,7 @@ COPY src ./src
 RUN mvn -B -ntp package -DskipTests
 
 # Stage 2: Minimal non-root JRE runtime
-FROM eclipse-temurin:17-jre-jammy AS runtime
+FROM eclipse-temurin:25-jre-jammy AS runtime
 WORKDIR /app
 
 RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
