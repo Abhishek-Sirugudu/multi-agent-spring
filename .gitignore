@@ -41,3 +41,5 @@ dependency-reduced-pom.xml
 
 ### Application Properties ###
 src/main/resources/application.properties
+src/main/resources/application-local.properties
+.env
