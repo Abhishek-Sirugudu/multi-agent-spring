@@ -6,19 +6,19 @@ import com.cosmos.multiagent.agent.models.ChatMessage;
 import com.cosmos.multiagent.agent.models.ChatReply;
 import com.cosmos.multiagent.agent.models.ChatSession;
 import com.cosmos.multiagent.agent.orchestrator.AgentOrchestrator;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
-import java.io.IOException;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/chat")
 public class MultiAgentController {
 
-    @Autowired
-    private MultiAgentService multiAgentService;
+    private final MultiAgentService multiAgentService;
+
+    public MultiAgentController(MultiAgentService multiAgentService) {
+        this.multiAgentService = multiAgentService;
+    }
 
     @PostMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}/completion")
     public ChatReply completion(
@@ -46,18 +46,7 @@ public class MultiAgentController {
             @PathVariable String tenantId,
             @PathVariable String sessionId,
             @RequestParam(defaultValue = "50") int lastN) {
-        List<Message> messages = multiAgentService.getChatSession(sessionId, lastN);
-        List<ChatMessage> chatMessages = new java.util.ArrayList<>();
-
-        for (Message msg : messages) {
-            String role = "user";
-            if (msg.getMetadata() != null && msg.getMetadata().containsKey("agent")) {
-                role = (String) msg.getMetadata().get("agent");
-            }
-            chatMessages.add(new ChatMessage(role, msg.getText()));
-        }
-
-        return chatMessages;
+        return multiAgentService.getChatMessages(tenantId, userId, sessionId, lastN);
     }
 
     @DeleteMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}")
@@ -65,12 +54,6 @@ public class MultiAgentController {
             @PathVariable String userId,
             @PathVariable String tenantId,
             @PathVariable String sessionId) {
-        multiAgentService.getChatSession().deleteSession(sessionId, userId, tenantId);
-        multiAgentService.getChatMemory().clear(sessionId);
-    }
-
-    @PutMapping("/data")
-    public void dataLoad() throws IOException {
-        multiAgentService.dataLoad();
+        multiAgentService.deleteSession(tenantId, userId, sessionId);
     }
 }
