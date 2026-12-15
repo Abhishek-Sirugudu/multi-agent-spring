@@ -13,6 +13,8 @@ public class PendingAction {
     private String token;
     private String actionType;
     private String itemId;
+    private int quantity;
+    private String reason;
     private String summary;
     private Long expiresAtEpoch;
 
@@ -48,6 +50,22 @@ public class PendingAction {
 
     public void setItemId(String itemId) {
         this.itemId = itemId;
+    }
+
+    public int getQuantity() {
+        return quantity;
+    }
+
+    public void setQuantity(int quantity) {
+        this.quantity = quantity;
+    }
+
+    public String getReason() {
+        return reason;
+    }
+
+    public void setReason(String reason) {
+        this.reason = reason;
     }
 
     public String getSummary() {

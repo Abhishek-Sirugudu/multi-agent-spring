@@ -2,10 +2,10 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.api.tools;
 
+import com.cosmos.multiagent.api.OrderService;
+import com.cosmos.multiagent.repository.OutOfStockException;
 import com.cosmos.multiagent.repository.Product;
 import com.cosmos.multiagent.repository.ProductRepository;
-import com.cosmos.multiagent.repository.PurchaseHistory;
-import com.cosmos.multiagent.repository.PurchaseHistoryRepository;
 import com.cosmos.multiagent.security.PendingAction;
 import com.cosmos.multiagent.security.PendingActionStore;
 import org.slf4j.Logger;
@@ -15,9 +15,7 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -28,27 +26,29 @@ public class OrderItem {
     private static final Logger logger = LoggerFactory.getLogger(OrderItem.class);
     private static final String ACTION_TYPE = "ORDER";
 
-    private final PurchaseHistoryRepository purchaseHistoryRepository;
+    private final OrderService orderService;
     private final ProductRepository productsRepository;
     private final PendingActionStore pendingActionStore;
 
     public OrderItem(
-            PurchaseHistoryRepository purchaseHistoryRepository,
+            OrderService orderService,
             ProductRepository productsRepository,
             PendingActionStore pendingActionStore) {
-        this.purchaseHistoryRepository = purchaseHistoryRepository;
+        this.orderService = orderService;
         this.productsRepository = productsRepository;
         this.pendingActionStore = pendingActionStore;
     }
 
-    @Tool(description = "Prepare an order for a product and return a confirmation summary and token")
+    @Tool(description = "Prepare an order for a product and quantity, returning a confirmation summary and token")
     public String prepareOrder(
             @ToolParam(description = "Product / item ID to order") String itemId,
+            @ToolParam(description = "Quantity to order (default 1)", required = false) Integer quantity,
             ToolContext toolContext) {
         String userId = extractUserId(toolContext);
         if (userId == null) {
             return "ERR_NOT_ALLOWED";
         }
+        int qty = (quantity == null || quantity <= 0) ? 1 : quantity;
         String correlationId = UUID.randomUUID().toString();
         try {
             List<Product> results = productsRepository.findFirstByMetadata_ProductId(itemId);
@@ -57,11 +57,13 @@ public class OrderItem {
                 return "ERR_NOT_FOUND: Product " + itemId + " was not found.";
             }
             Product product = productOpt.get();
-            String summary = String.format("Order %s (%s) for %s",
-                    product.getMetadata().getProductName(),
-                    itemId,
-                    product.getMetadata().getPrice());
+            BigDecimal total = new BigDecimal(product.getMetadata().getPrice()).multiply(BigDecimal.valueOf(qty));
+            String currency = product.getMetadata().getCurrency() != null ? product.getMetadata().getCurrency() : "USD";
+            String summary = String.format("%dx %s (%s) — Total: %s %s",
+                    qty, product.getMetadata().getProductName(), itemId, total, currency);
+
             PendingAction pending = pendingActionStore.create(userId, ACTION_TYPE, itemId, summary);
+            pending.setQuantity(qty);
             return String.format("Order prepared: %s. Confirmation token: %s. Ask the user to confirm with 'yes' before calling confirmOrder.",
                     summary, pending.getToken());
         } catch (Exception e) {
@@ -73,8 +75,10 @@ public class OrderItem {
     @Tool(description = "Confirm and place a previously prepared order using its confirmation token")
     public String confirmOrder(
             @ToolParam(description = "Single-use confirmation token returned by prepareOrder") String token,
+            @ToolParam(description = "Quantity to order (must match prepared quantity, default 1)", required = false) Integer quantity,
             ToolContext toolContext) {
         String userId = extractUserId(toolContext);
+        String tenantId = extractTenantId(toolContext);
         if (userId == null) {
             return "ERR_NOT_ALLOWED";
         }
@@ -85,24 +89,24 @@ public class OrderItem {
                 return "ERR_INVALID_TOKEN: Confirmation token is missing, expired, or invalid.";
             }
             PendingAction pending = pendingOpt.get();
-            List<Product> results = productsRepository.findFirstByMetadata_ProductId(pending.getItemId());
-            if (results.isEmpty()) {
-                return "ERR_NOT_FOUND: Product " + pending.getItemId() + " was not found.";
+            int qty = (quantity != null && quantity > 0) ? quantity : (pending.getQuantity() > 0 ? pending.getQuantity() : 1);
+
+            OrderService.OrderConfirmation confirmation = orderService.confirmOrder(
+                    userId, tenantId, pending.getItemId(), qty, token);
+
+            if (confirmation.paymentRequired()) {
+                return String.format("Order %s placed (total %s %s). Payment required — checkout URL: %s",
+                        confirmation.order().getOrderId(),
+                        confirmation.order().getTotal(),
+                        confirmation.order().getCurrency(),
+                        confirmation.checkoutUrl());
             }
-            Product product = results.get(0);
-            String dateOfPurchase = DateTimeFormatter.ISO_OFFSET_DATE_TIME
-                    .withZone(ZoneOffset.UTC)
-                    .format(Instant.now());
-
-            PurchaseHistory purchase = new PurchaseHistory();
-            purchase.setId(UUID.randomUUID().toString());
-            purchase.setUserId(userId);
-            purchase.setAmount(product.getMetadata().getPrice());
-            purchase.setDateOfPurchase(dateOfPurchase);
-            purchase.setItemId(pending.getItemId());
-            purchaseHistoryRepository.save(purchase);
-
-            return String.format("Order placed. Order ID: %s, Item ID: %s.", purchase.getId(), pending.getItemId());
+            return String.format("Order %s placed (total %s %s). Payment status: NOT_COLLECTED (no payment was taken because payment provider is disabled).",
+                    confirmation.order().getOrderId(),
+                    confirmation.order().getTotal(),
+                    confirmation.order().getCurrency());
+        } catch (OutOfStockException e) {
+            return "ERR_OUT_OF_STOCK: " + e.getMessage();
         } catch (Exception e) {
             logger.error("ERR_INTERNAL [correlationId={}] confirming order", correlationId, e);
             return "ERR_INTERNAL: Unable to confirm order (ref: " + correlationId + ").";
@@ -110,10 +114,14 @@ public class OrderItem {
     }
 
     private static String extractUserId(ToolContext toolContext) {
-        if (toolContext == null || toolContext.getContext() == null) {
-            return null;
-        }
+        if (toolContext == null || toolContext.getContext() == null) return null;
         Object val = toolContext.getContext().get("userId");
         return val != null ? String.valueOf(val) : null;
+    }
+
+    private static String extractTenantId(ToolContext toolContext) {
+        if (toolContext == null || toolContext.getContext() == null) return "default";
+        Object val = toolContext.getContext().get("tenantId");
+        return val != null ? String.valueOf(val) : "default";
     }
 }
