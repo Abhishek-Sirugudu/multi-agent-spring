@@ -18,21 +18,25 @@ public record AppProperties(
         @Valid @NotNull Memory memory,
         @Valid @NotNull Search search,
         @Valid @NotNull Agents agents,
-        Seed seed) {
+        Seed seed,
+        Security security,
+        RateLimit rateLimit,
+        Chat chat,
+        Safety safety) {
 
     public AppProperties {
-        if (seed == null) {
-            seed = new Seed(50, 5000L);
-        }
+        if (seed == null) seed = new Seed(50, 5000L);
+        if (security == null) security = new Security("default", false);
+        if (rateLimit == null) rateLimit = new RateLimit(20);
+        if (chat == null) chat = new Chat(2000, 1024);
+        if (safety == null) safety = new Safety(false);
     }
 
     public record Aws(
             @NotBlank String region,
             String dynamoDbEndpoint) {
         public Aws {
-            if (region == null || region.isBlank()) {
-                region = "us-east-1";
-            }
+            if (region == null || region.isBlank()) region = "us-east-1";
         }
     }
 
@@ -42,6 +46,7 @@ public record AppProperties(
                 @NotBlank String chatSession,
                 @NotBlank String chatMemory,
                 @NotBlank String chatTranscript,
+                @NotBlank String pendingAction,
                 @NotBlank String product,
                 @NotBlank String user,
                 @NotBlank String purchaseHistory) {
@@ -49,6 +54,7 @@ public record AppProperties(
                 if (chatSession == null || chatSession.isBlank()) chatSession = "ChatSession";
                 if (chatMemory == null || chatMemory.isBlank()) chatMemory = "ChatMemory";
                 if (chatTranscript == null || chatTranscript.isBlank()) chatTranscript = "ChatTranscript";
+                if (pendingAction == null || pendingAction.isBlank()) pendingAction = "PendingAction";
                 if (product == null || product.isBlank()) product = "Product";
                 if (user == null || user.isBlank()) user = "User";
                 if (purchaseHistory == null || purchaseHistory.isBlank()) purchaseHistory = "PurchaseHistory";
@@ -65,8 +71,7 @@ public record AppProperties(
         }
     }
 
-    public record Memory(
-            @Min(1) int maxMessages) {
+    public record Memory(@Min(1) int maxMessages) {
         public Memory {
             if (maxMessages <= 0) maxMessages = 20;
         }
@@ -81,8 +86,7 @@ public record AppProperties(
         }
     }
 
-    public record Agents(
-            @Min(1) int maxHandoffs) {
+    public record Agents(@Min(1) int maxHandoffs) {
         public Agents {
             if (maxHandoffs <= 0) maxHandoffs = 2;
         }
@@ -95,5 +99,31 @@ public record AppProperties(
             if (batchSize <= 0) batchSize = 50;
             if (batchDelayMs < 0) batchDelayMs = 5000L;
         }
+    }
+
+    public record Security(
+            @NotBlank String defaultTenant,
+            boolean anonymousDemo) {
+        public Security {
+            if (defaultTenant == null || defaultTenant.isBlank()) defaultTenant = "default";
+        }
+    }
+
+    public record RateLimit(@Min(1) int requestsPerMinute) {
+        public RateLimit {
+            if (requestsPerMinute <= 0) requestsPerMinute = 20;
+        }
+    }
+
+    public record Chat(
+            @Min(1) int maxInputChars,
+            @Min(1) int maxTokens) {
+        public Chat {
+            if (maxInputChars <= 0) maxInputChars = 2000;
+            if (maxTokens <= 0) maxTokens = 1024;
+        }
+    }
+
+    public record Safety(boolean promptShieldsEnabled) {
     }
 }

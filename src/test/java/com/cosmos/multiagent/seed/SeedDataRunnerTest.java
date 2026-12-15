@@ -27,12 +27,17 @@ class SeedDataRunnerTest {
         AppProperties props = new AppProperties(
                 new AppProperties.Aws("us-east-1", ""),
                 new AppProperties.DynamoDb(new AppProperties.DynamoDb.Tables(
-                        "ChatSession", "ChatMemory", "ChatTranscript", "Product", "User", "PurchaseHistory")),
+                        "ChatSession", "ChatMemory", "ChatTranscript", "PendingAction",
+                        "Product", "User", "PurchaseHistory")),
                 new AppProperties.Vector(1024, "products"),
                 new AppProperties.Memory(20),
                 new AppProperties.Search(3, 0.0),
                 new AppProperties.Agents(2),
-                new AppProperties.Seed(50, 0));
+                new AppProperties.Seed(50, 0),
+                new AppProperties.Security("default", false),
+                new AppProperties.RateLimit(20),
+                new AppProperties.Chat(2000, 1024),
+                new AppProperties.Safety(false));
 
         SeedDataRunner runner = new SeedDataRunner(vectorStore, productRepository, props);
 

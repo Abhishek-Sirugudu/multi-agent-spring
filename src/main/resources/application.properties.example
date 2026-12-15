@@ -17,12 +17,27 @@ spring.ai.vectorstore.opensearch.index-name=${app.vector.index-name}
 spring.ai.vectorstore.opensearch.dimensions=${app.vector.dimensions}
 spring.ai.vectorstore.opensearch.initialize-schema=true
 
+# Security: OIDC Login (configure via env vars; e.g., Amazon Cognito or Microsoft Entra ID)
+spring.security.oauth2.client.registration.oidc.client-id=${OIDC_CLIENT_ID:}
+spring.security.oauth2.client.registration.oidc.client-secret=${OIDC_CLIENT_SECRET:}
+spring.security.oauth2.client.registration.oidc.scope=openid,profile,email
+spring.security.oauth2.client.provider.oidc.issuer-uri=${OIDC_ISSUER_URI:}
+server.forward-headers-strategy=framework
+server.servlet.session.cookie.http-only=true
+server.servlet.session.cookie.same-site=lax
+server.servlet.session.cookie.secure=${SESSION_COOKIE_SECURE:true}
+
+# Swagger / OpenAPI disabled by default (enable with --spring.profiles.active=dev)
+springdoc.api-docs.enabled=false
+springdoc.swagger-ui.enabled=false
+
 # Application Configuration (AppProperties)
 app.aws.region=${AWS_REGION:us-east-1}
 app.aws.dynamo-db-endpoint=${DYNAMODB_ENDPOINT:}
 app.dynamodb.tables.chat-session=ChatSession
 app.dynamodb.tables.chat-memory=ChatMemory
 app.dynamodb.tables.chat-transcript=ChatTranscript
+app.dynamodb.tables.pending-action=PendingAction
 app.dynamodb.tables.product=Product
 app.dynamodb.tables.user=User
 app.dynamodb.tables.purchase-history=PurchaseHistory
@@ -34,3 +49,9 @@ app.search.similarity-threshold=0.0
 app.agents.max-handoffs=2
 app.seed.batch-size=50
 app.seed.batch-delay-ms=5000
+app.security.default-tenant=default
+app.security.anonymous-demo=${APP_SECURITY_ANONYMOUS_DEMO:false}
+app.rate-limit.requests-per-minute=20
+app.chat.max-input-chars=2000
+app.chat.max-tokens=1024
+app.safety.prompt-shields-enabled=false
