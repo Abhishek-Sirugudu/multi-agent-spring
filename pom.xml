@@ -13,7 +13,7 @@
         <spring.boot.version>4.1.0</spring.boot.version>
         <spring.ai.version>2.0.1</spring.ai.version>
         <aws.sdk.version>2.29.51</aws.sdk.version>
-        <springdoc.version>3.0.2</springdoc.version>
+        <springdoc.version>3.2.1</springdoc.version>
         <bucket4j.version>8.23.0</bucket4j.version>
         <stripe.version>34.2.0</stripe.version>
         <frontend.plugin.version>1.15.1</frontend.plugin.version>
