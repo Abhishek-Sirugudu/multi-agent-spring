@@ -1,0 +1,48 @@
+name: Deploy to AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment (dev, staging, prod)
+        required: true
+        default: dev
+        type: choice
+        options: [dev, staging, prod]
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build application JAR
+        run: mvn -B -ntp package -DskipTests
+
+      - name: Deploy CloudFormation stack
+        run: |
+          aws cloudformation deploy \
+            --template-file infra/template.yaml \
+            --stack-name multiagent-spring-ai-${{ github.event.inputs.environment || 'dev' }} \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --parameter-overrides EnvironmentName=${{ github.event.inputs.environment || 'dev' }}
