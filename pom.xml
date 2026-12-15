@@ -16,7 +16,7 @@
         <springdoc.version>3.0.2</springdoc.version>
         <bucket4j.version>8.23.0</bucket4j.version>
         <stripe.version>34.2.0</stripe.version>
-        <frontend.plugin.version>1.15.1</frontend.plugin.version>
+        <frontend.plugin.version>2.0.2</frontend.plugin.version>
         <node.version>v24.11.1</node.version>
         <npm.version>11.6.2</npm.version>
         <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
