@@ -2,57 +2,60 @@
 // Licensed under the MIT License.
 package com.cosmos.multiagent.api;
 
-import com.azure.cosmos.CosmosAsyncClient;
 import com.cosmos.multiagent.agent.Agent;
-import com.cosmos.multiagent.agent.memory.CosmosChatSession;
+import com.cosmos.multiagent.agent.memory.DynamoDbChatSession;
 import com.cosmos.multiagent.agent.models.ChatSession;
 import com.cosmos.multiagent.agent.orchestrator.AgentOrchestrator;
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.memory.ChatMemoryRepository;
-import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import com.cosmos.multiagent.api.tools.NotifyCustomer;
 import com.cosmos.multiagent.api.tools.OrderItem;
+import com.cosmos.multiagent.api.tools.ProductSearch;
 import com.cosmos.multiagent.api.tools.RefundItem;
+import com.cosmos.multiagent.config.AppProperties;
+import com.cosmos.multiagent.repository.Product;
 import com.cosmos.multiagent.repository.ProductRepository;
 import com.cosmos.multiagent.repository.PurchaseHistoryRepository;
 import com.cosmos.multiagent.repository.User;
 import com.cosmos.multiagent.repository.UsersRepository;
-import com.cosmos.multiagent.api.tools.NotifyCustomer;
-import com.cosmos.multiagent.api.tools.ProductSearch;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
-
-import jakarta.annotation.PostConstruct;
+import org.springframework.util.StreamUtils;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.*;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 @Service
 public class MultiAgentService {
 
-    private static final org.slf4j.Logger logger = LoggerFactory.getLogger(MultiAgentService.class);
-
-    @Value("${spring.cloud.azure.cosmos.database.name}")
-    private String databaseName;
+    private static final Logger logger = LoggerFactory.getLogger(MultiAgentService.class);
 
     @Autowired
-    private EmbeddingModel embeddingModel;
+    private AppProperties appProperties;
 
     @Autowired
     private VectorStore vectorStore;
 
     @Autowired
-    private CosmosAsyncClient cosmosAsyncClient;
+    private DynamoDbEnhancedClient dynamoDbEnhancedClient;
 
     @Autowired
     private ChatModel chatModel;
@@ -70,83 +73,52 @@ public class MultiAgentService {
     private ChatMemoryRepository chatMemoryRepository;
 
     private AgentOrchestrator orchestrator;
-    private CosmosChatSession chatSession;
+    private DynamoDbChatSession chatSession;
     private ChatMemory chatMemory;
 
     @PostConstruct
-    public void initialize() {
-        chatSession = new CosmosChatSession(cosmosAsyncClient, databaseName);
+    public void initialize() throws IOException {
+        chatSession = new DynamoDbChatSession(dynamoDbEnhancedClient, appProperties);
         chatMemory = MessageWindowChatMemory.builder()
                 .chatMemoryRepository(chatMemoryRepository)
-                .maxMessages(20)
+                .maxMessages(appProperties.memory().maxMessages())
                 .build();
-        orchestrator = new AgentOrchestrator(chatSession, chatMemory, chatModel);
+        orchestrator = new AgentOrchestrator(
+                chatSession,
+                chatMemory,
+                chatModel,
+                appProperties.agents().maxHandoffs());
 
         List<String> allAgents = List.of("Sales", "Product", "Refunds");
 
         Agent productAgent = new Agent("Product",
-                "You are a product agent that can help the user search for products. " +
-                        "Ask for what products the user is interested in. Call productSearch() and pass in the user's "
-                        +
-                        "question as an argument. Make sure you output the Product ID that comes back for each product."
-                        +
-                        "If the user wants to order one of the products, transfer to Sales." +
-                        "You can also transfer the user to another agent by calling getRoutableAgents() to" +
-                        "determine which agents you can call, then call transferAgent() tool passing the appropriate agent"
-                        +
-                        "for the question being asked.",
-                List.of(new ProductSearch(vectorStore)),
+                loadPrompt("prompts/product.txt"),
+                List.of(new ProductSearch(vectorStore, appProperties.search().topK())),
                 agentTransfersAllowed("Product", allAgents));
 
         Agent salesAgent = new Agent("Sales",
-                "You are a sales agent." +
-                        "For now all you can do is order an item, or transfer the user to another agent by calling " +
-                        "getRoutableAgents() to determine which agents you can call, then call transferAgent() passing "
-                        +
-                        "the appropriate agent for the question being asked." +
-                        "If the user wants to order an item, you must ask for the user id and item id. " +
-                        "If the context information shows that the user has asked for product information," +
-                        "Then get the item id from there (it will be the Product ID) but confirm with the user." +
-                        "Then call the orderItem() tool passing userId and itemId to it, and return the result. " +
-                        "If the user wants to be notified of the sale, ask for the notification method (email or phone) and user Id "
-                        +
-                        "(unless user id is already present in context information, then get it from there)." +
-                        "Then call the notifyCustomer() method passing userId and method values to it. " +
-                        "If the user wants a refund, transfer to Refunds. ",
+                loadPrompt("prompts/sales.txt"),
                 List.of(new NotifyCustomer(usersRepository),
                         new OrderItem(purchaseHistoryRepository, productsRepository)),
                 agentTransfersAllowed("Sales", allAgents));
 
         Agent refundsAgent = new Agent("Refunds",
-                "You are a refund agent." +
-                        "For now all you can do is arrange a refund or transfer the user to another agent by calling " +
-                        "getRoutableAgents() to determine which agents you can call, then call transferAgent() " +
-                        "passing the appropriate agent for the question being asked." +
-                        "If the user wants a refund, you must ask for the user id and item id." +
-                        "If the context information shows that the user has asked for product information," +
-                        "then get the item id from there (it will be the Product ID) but confirm with the user." +
-                        "Then call the refundItem() tool passing userId and itemId to it, and return the result. " +
-                        "If the user wants to be notified of the refund, ask for the notification method (email or phone) and user Id "
-                        +
-                        "(unless user id is already present in context information, then get it from there)." +
-                        "Then call the notifyCustomer() method passing userId and method values to it. " +
-                        "You must return the response from refundItem() to the user, and notifyCustomer() method if called.",
+                loadPrompt("prompts/refunds.txt"),
                 List.of(new NotifyCustomer(usersRepository), new RefundItem(purchaseHistoryRepository)),
                 agentTransfersAllowed("Refunds", allAgents));
 
         orchestrator.registerAgent(productAgent);
         orchestrator.registerAgent(salesAgent);
         orchestrator.registerAgent(refundsAgent);
-
     }
 
-    /**
-     * This method returns a list of agents that the current agent can transfer to.
-     *
-     * @param currentAgent The name of the current agent.
-     * @param allAgents    A list of all available agents.
-     * @return A list of agent names that the current agent can transfer to.
-     */
+    private String loadPrompt(String classpathLocation) throws IOException {
+        Resource resource = new ClassPathResource(classpathLocation);
+        try (InputStream is = resource.getInputStream()) {
+            return StreamUtils.copyToString(is, StandardCharsets.UTF_8).trim();
+        }
+    }
+
     private List<String> agentTransfersAllowed(String currentAgent, List<String> allAgents) {
         return allAgents.stream().filter(a -> !a.equals(currentAgent)).toList();
     }
@@ -155,7 +127,7 @@ public class MultiAgentService {
         return orchestrator;
     }
 
-    public CosmosChatSession getChatSession() {
+    public DynamoDbChatSession getChatSession() {
         return chatSession;
     }
 
@@ -169,7 +141,6 @@ public class MultiAgentService {
 
     public List<Message> getChatSession(String sessionId, int lastN) {
         List<Message> messages = chatMemory.get(sessionId);
-        // Return last N messages if requested
         if (lastN > 0 && messages.size() > lastN) {
             return messages.subList(messages.size() - lastN, messages.size());
         }
@@ -181,7 +152,7 @@ public class MultiAgentService {
     }
 
     public void dataLoad() throws IOException {
-        logger.info("Loading fake data....");
+        logger.info("Loading sample product and user data...");
         ObjectMapper mapper = new ObjectMapper();
         InputStream inputStream = new ClassPathResource("data/products.json").getInputStream();
 
@@ -190,23 +161,34 @@ public class MultiAgentService {
         List<Document> allDocuments = new ArrayList<>();
 
         for (Map<String, Object> product : products) {
-            StringBuilder content = new StringBuilder();
-            content.append("Product ID: ").append(product.get("product_id")).append("\n");
-            content.append("Product Name: ").append(product.get("product_name")).append("\n");
-            content.append("Category: ").append(product.get("category")).append("\n");
-            content.append("Description: ").append(product.get("product_description")).append("\n");
-            content.append("Price: ").append(product.get("price"));
+            String productId = product.get("product_id").toString();
+            String productName = product.get("product_name").toString();
+            String category = product.get("category").toString();
+            String price = product.get("price").toString();
 
-            Document doc = new Document(content.toString());
-            doc.getMetadata().put("productId", product.get("product_id").toString());
-            doc.getMetadata().put("productName", product.get("product_name").toString());
-            doc.getMetadata().put("category", product.get("category").toString());
-            doc.getMetadata().put("price", product.get("price").toString());
-            allDocuments.add(doc);
+            StringBuilder content = new StringBuilder();
+            content.append("Product ID: ").append(productId).append("\n");
+            content.append("Product Name: ").append(productName).append("\n");
+            content.append("Category: ").append(category).append("\n");
+            content.append("Description: ").append(product.get("product_description")).append("\n");
+            content.append("Price: ").append(price);
+
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("productId", productId);
+            metadata.put("productName", productName);
+            metadata.put("category", category);
+            metadata.put("price", price);
+
+            // Deterministic ID makes vectorStore.add() idempotent across reloads
+            allDocuments.add(new Document(productId, content.toString(), metadata));
+
+            Product productEntity = new Product();
+            productEntity.setId(productId);
+            productEntity.setContent(content.toString());
+            productEntity.setMetadata(new Product.Metadata(productId, price, category, productName));
+            productsRepository.save(productEntity);
         }
 
-        // Process in batches of 50 to avoid rate limiting with 5K TPM embedding
-        // capacity
         int batchSize = 50;
         int totalBatches = (int) Math.ceil((double) allDocuments.size() / batchSize);
         logger.info("Processing {} documents in {} batches of {}", allDocuments.size(), totalBatches, batchSize);
@@ -220,10 +202,8 @@ public class MultiAgentService {
             vectorStore.add(batch);
             logger.info("Completed batch {}/{}", batchNum, totalBatches);
 
-            // Add delay between batches to avoid rate limiting (except for last batch)
             if (end < allDocuments.size()) {
                 try {
-                    logger.info("Waiting 5 seconds before next batch to avoid rate limiting...");
                     Thread.sleep(5000);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -240,6 +220,6 @@ public class MultiAgentService {
         user.setEmail("email@somebody.com");
         user.setPhone("990-00090000");
         usersRepository.save(user);
-        logger.info("Data loaded into vector store and Users container.");
+        logger.info("Data loaded into OpenSearch vector store and DynamoDB tables.");
     }
 }

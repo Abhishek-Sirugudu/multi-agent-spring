@@ -20,9 +20,13 @@ public class MultiAgentController {
     private MultiAgentService multiAgentService;
 
     @PostMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}/completion")
-    public List<Message> completion(@RequestParam String input, @PathVariable String userId, @PathVariable String tenantId, @PathVariable String sessionId) {
+    public List<Message> completion(
+            @RequestParam String input,
+            @PathVariable String userId,
+            @PathVariable String tenantId,
+            @PathVariable String sessionId) {
         AgentOrchestrator orchestrator = multiAgentService.getOrchestrator();
-        return orchestrator.handleUserInput(input, sessionId, userId, tenantId, true);
+        return orchestrator.handleUserInput(input, sessionId, userId, tenantId);
     }
 
     @PostMapping("/tenant/{tenantId}/user/{userId}/session")
@@ -35,11 +39,15 @@ public class MultiAgentController {
         return multiAgentService.getChatSessions(userId, tenantId);
     }
 
-    @GetMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}/messages{lastN}")
-    public List<ChatMessage> getSession(@PathVariable String userId, @PathVariable String tenantId, @PathVariable String sessionId, @RequestParam int lastN) {
+    @GetMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}/messages")
+    public List<ChatMessage> getSession(
+            @PathVariable String userId,
+            @PathVariable String tenantId,
+            @PathVariable String sessionId,
+            @RequestParam(defaultValue = "50") int lastN) {
         List<Message> messages = multiAgentService.getChatSession(sessionId, lastN);
         List<ChatMessage> chatMessages = new java.util.ArrayList<>();
-        
+
         for (Message msg : messages) {
             String role = "user";
             if (msg.getMetadata() != null && msg.getMetadata().containsKey("agent")) {
@@ -47,15 +55,16 @@ public class MultiAgentController {
             }
             chatMessages.add(new ChatMessage(role, msg.getText()));
         }
-        
+
         return chatMessages;
     }
 
     @DeleteMapping("/tenant/{tenantId}/user/{userId}/session/{sessionId}")
-    public void deleteSession(@PathVariable String userId, @PathVariable String tenantId, @PathVariable String sessionId) {
-        // Clearing the chat session record will be a single record and synchronous
+    public void deleteSession(
+            @PathVariable String userId,
+            @PathVariable String tenantId,
+            @PathVariable String sessionId) {
         multiAgentService.getChatSession().deleteSession(sessionId, userId, tenantId);
-        // Clearing the chat memory will be asynchronous (subscribe)
         multiAgentService.getChatMemory().clear(sessionId);
     }
 
@@ -63,5 +72,4 @@ public class MultiAgentController {
     public void dataLoad() throws IOException {
         multiAgentService.dataLoad();
     }
-
 }
