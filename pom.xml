@@ -19,7 +19,7 @@
         <frontend.plugin.version>1.15.1</frontend.plugin.version>
         <node.version>v24.11.1</node.version>
         <npm.version>11.6.2</npm.version>
-        <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
+        <maven.compiler.plugin.version>3.16.0</maven.compiler.plugin.version>
         <maven.shade.plugin.version>3.6.0</maven.shade.plugin.version>
     </properties>
 
