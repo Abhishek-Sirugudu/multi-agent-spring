@@ -1,21 +1,32 @@
-spring.cloud.azure.cosmos.endpoint=${AZURE_COSMOSDB_ENDPOINT}
-spring.cloud.azure.cosmos.database.name=MultiAgentDB
-spring.cloud.azure.cosmos.queryMetricsEnabled=true
-spring.cloud.azure.cosmos.responseDiagnosticsEnabled=true
-spring.ai.chat.memory.repository.cosmosdb.endpoint=${AZURE_COSMOSDB_ENDPOINT}
-spring.ai.chat.memory.repository.cosmosdb.database-name=MultiAgentDB
-spring.ai.chat.memory.repository.cosmosdb.container-name=ChatMemory
-spring.ai.chat.memory.repository.cosmosdb.partition-key-path=/conversationId
-spring.ai.openai.base-url=${AZURE_OPENAI_ENDPOINT}
-spring.ai.openai.api-key=${AZURE_OPENAI_KEY}
-spring.ai.openai.microsoft-foundry=true
-spring.ai.openai.embedding.microsoft-deployment-name=${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:text-embedding-3-large}
-spring.ai.openai.embedding.options.model=${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:text-embedding-3-large}
-spring.ai.openai.chat.microsoft-deployment-name=${AZURE_OPENAI_GPT_DEPLOYMENT:gpt-4o-mini}
-spring.ai.openai.chat.options.model=${AZURE_OPENAI_GPT_DEPLOYMENT:gpt-4o-mini}
-spring.ai.openai.chat.options.temperature=0.7
-spring.autoconfigure.exclude=\
-  org.springframework.ai.autoconfigure.vectorstore.cosmosdb.CosmosDBVectorStoreAutoConfiguration,\
-  org.springframework.ai.vectorstore.cosmosdb.autoconfigure.CosmosDBVectorStoreAutoConfiguration,\
-  com.azure.spring.ai.autoconfigure.vectorstore.cosmosdb.CosmosDBVectorStoreAutoConfiguration
+# AWS Region & Credentials (uses default AWS credential chain: env vars, ~/.aws/credentials, or IAM role)
+spring.ai.bedrock.aws.region=${AWS_REGION:us-east-1}
 
+# Amazon Bedrock Converse Chat Model (Spring AI 2.0.x keys without .options)
+spring.ai.bedrock.converse.chat.enabled=true
+spring.ai.bedrock.converse.chat.model=${BEDROCK_CHAT_MODEL:amazon.nova-lite-v1:0}
+spring.ai.bedrock.converse.chat.temperature=0.7
+
+# Amazon Bedrock Titan Embeddings Model
+spring.ai.bedrock.titan.embedding.model=${BEDROCK_EMBEDDING_MODEL:amazon.titan-embed-text-v2:0}
+
+# Amazon OpenSearch Vector Store
+spring.ai.vectorstore.opensearch.aws.region=${AWS_REGION:us-east-1}
+spring.ai.vectorstore.opensearch.aws.host=${OPENSEARCH_HOST:localhost:9200}
+spring.ai.vectorstore.opensearch.aws.service-name=${OPENSEARCH_SERVICE_NAME:es}
+spring.ai.vectorstore.opensearch.index-name=${app.vector.index-name}
+spring.ai.vectorstore.opensearch.dimensions=${app.vector.dimensions}
+spring.ai.vectorstore.opensearch.initialize-schema=true
+
+# Application Configuration (AppProperties)
+app.aws.region=${AWS_REGION:us-east-1}
+app.aws.dynamo-db-endpoint=${DYNAMODB_ENDPOINT:}
+app.dynamodb.tables.chat-session=ChatSession
+app.dynamodb.tables.chat-memory=ChatMemory
+app.dynamodb.tables.product=Product
+app.dynamodb.tables.user=User
+app.dynamodb.tables.purchase-history=PurchaseHistory
+app.vector.dimensions=1024
+app.vector.index-name=products
+app.memory.max-messages=20
+app.search.top-k=3
+app.agents.max-handoffs=2
