@@ -66,7 +66,8 @@ public class SeedDataRunner implements ApplicationRunner {
                 String productId = String.valueOf(product.get("product_id"));
                 String productName = String.valueOf(product.get("product_name"));
                 String category = String.valueOf(product.get("category"));
-                BigDecimal price = new BigDecimal(String.valueOf(product.get("price")))
+                String rawPrice = String.valueOf(product.get("price")).replaceAll("[^0-9.-]", "");
+                BigDecimal price = new BigDecimal(rawPrice.isEmpty() ? "0.00" : rawPrice)
                         .setScale(2, RoundingMode.HALF_UP);
 
                 String content = "Product ID: " + productId + "\n"
