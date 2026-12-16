@@ -1,186 +1,182 @@
 # Multi-Agent Shopping Assistant
 
-> **Production-hardened Swarm-style multi-agent AI commerce platform** built with **Spring Boot 4.1**, **Spring AI 2.0.1**, **Amazon Bedrock** (Converse + Titan Embeddings), **Amazon DynamoDB**, **Amazon OpenSearch**, and a **Vue 3 + TypeScript** streaming SPA.
+A Swarm-style multi-agent shopping chatbot built with **Spring Boot 4.1**, **Spring AI 2.0.1**, **Amazon Bedrock**, **Amazon DynamoDB**, **Amazon OpenSearch**, and a **Vue 3 + TypeScript** streaming SPA. Designed for Java/Spring engineers building authenticated, tool-calling AI assistants with bounded agent handoffs, atomic inventory/order state, and real-time SSE responses.
 
-[![CI](https://github.com/Abhishek-Sirugudu/multi-agent-spring/actions/workflows/ci.yml/badge.svg)](https://github.com/Abhishek-Sirugudu/multi-agent-spring/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/Abhishek-Sirugudu/multi-agent-spring/actions/workflows/codeql.yml/badge.svg)](https://github.com/Abhishek-Sirugudu/multi-agent-spring/actions/workflows/codeql.yml)
-![Java 17](https://img.shields.io/badge/Java-17-orange)
-![Spring Boot 4.1](https://img.shields.io/badge/Spring%20Boot-4.1.0-brightgreen)
-![Spring AI 2.0.1](https://img.shields.io/badge/Spring%20AI-2.0.1-blue)
+![Demo](media/demo.gif)
 
 ---
 
-## Why This Project Matters (Engineering Impact)
+## Key Features
 
-Most LLM agent demos stop at a single prompt loop with mocked data and unauthenticated endpoints. This project demonstrates how to take a multi-agent Swarm architecture and harden it end-to-end for real-world cloud deployment:
-
-| Area | What Was Hardened | Concrete Impact |
-| --- | --- | --- |
-| **Multi-Agent Orchestration** | Validated LLM router, bounded handoffs (`maxHandoffs`), async title generation, separated `ChatTranscript` vs. windowed `ChatMemory` | Eliminates infinite handoff loops, NPEs on unknown routes, and blocking first-turn latency |
-| **Zero-Trust Security** | OIDC login (`401` JSON on `/api/**`), per-user session ownership (`404` on cross-user access), `ToolContext`-bound identity, two-step `PendingAction` tokens (600s TTL), Bucket4j rate limiting, CSP + CSRF | Prevents prompt-injected identity spoofing, unauthorized orders/refunds, XSS, and runaway token spend |
-| **Atomic Commerce Domain** | DynamoDB conditional stock decrement (`available >= :qty`), `OrderStateMachine`, `RefundPolicy` (window, reason, double-refund guard, restock), Stripe Checkout & signature-verified idempotent webhooks | Prevents concurrent overselling, illegal state transitions, and duplicate payment/refund processing |
-| **Reliable Notifications** | Transactional `NotificationOutbox` with `@Scheduled` exponential-backoff retries (`PENDING` -> `SENT` / `FAILED`) via AWS SES & SNS, zero PII returned to the LLM | Decouples delivery failures from user turns and prevents leaking customer emails/phones into chat |
-| **Streaming & Accessible UI** | Vue 3 + Vite + TypeScript SPA with SSE token streaming (`agent`, `token`, `pending-action`, `done`), DOMPurify-sanitised Markdown, mobile drawer, `aria-live`, light/dark theme | Real-time UX with strict CSP (`script-src 'self'`), zero CDN dependencies, and AA keyboard accessibility |
-| **Cloud-Native AWS & CI/CD** | Full CloudFormation stack (`infra/template.yaml`), non-root multi-stage `Dockerfile`, Actuator liveness/readiness probes, structured JSON logs, GitHub Actions CI + CodeQL + Dependabot | Reproducible `PAY_PER_REQUEST` deployment with least-privilege IAM roles and zero API keys on disk |
+- **LLM Routing & Bounded Handoffs**: Classifies initial user intent across `Product`, `Sales`, and `Refunds` agents (`AgentRouting`) and caps mid-conversation transfers (`app.agents.max-handoffs`) to prevent infinite loops.
+- **Real-Time SSE Streaming**: `POST /api/chat/sessions/{id}/stream` streams `agent`, `token`, `pending-action`, `done`, and `error` events over Server-Sent Events, persisting transcripts on completion or cancellation and generating session titles asynchronously.
+- **Semantic & Filtered Product Search**: Searches 1,000 catalogue items in Amazon OpenSearch using Amazon Bedrock Titan embeddings (`1024` dimensions) with optional exact `category` filtering and similarity thresholds.
+- **Two-Step Confirmed Commerce & Refund Policy**:
+  - `prepareOrder` / `confirmOrder` creates a 600s single-use `PendingAction` token, atomically decrements stock in DynamoDB (`available >= :qty`), and optionally creates an idempotent Stripe Checkout session.
+  - `prepareRefund` / `confirmRefund` enforces `RefundPolicy` (30-day window, allowed reasons, ownership, no double refunds, optional restock) and `OrderStateMachine` transitions.
+- **Transactional Notification Outbox**: `NotifyCustomer` enqueues email/SMS jobs into `NotificationOutbox` (never returning raw PII to the LLM); `NotificationOutboxWorker` delivers via AWS SES/SNS with exponential-backoff retries.
+- **Zero-Trust Security & Sanitised UI**: OIDC login (`401` JSON on `/api/**`), per-user session ownership (`404` on cross-user access), `ToolContext`-bound identity, Bucket4j per-user rate limiting (`429` + `Retry-After`), CSRF + CSP headers, and DOMPurify-sanitised Markdown in a responsive, accessible Vue 3 SPA.
 
 ---
 
-## Architecture
+## System Architecture & End-to-End Flow
+
+### High-Level Architecture
 
 ```mermaid
 flowchart LR
-    Browser["Vue 3 + TypeScript SPA<br/>(DOMPurify · SSE · XSRF)"] -->|OIDC + HTTPS| API["Spring Boot 4.1 API<br/>(Virtual Threads · Bucket4j · CSP)"]
-
-    subgraph Orchestration ["Multi-Agent Orchestration"]
-        Controller["MultiAgentController"] --> Orchestrator["AgentOrchestrator<br/>(Bounded Handoffs · MDC)"]
-        Orchestrator --> Router["AgentRouting<br/>(Bedrock Converse)"]
-        Orchestrator --> Agents["Product · Sales · Refunds Agents"]
-    end
-
-    API --> Controller
-    Agents -->|ToolContext Identity| Tools["ProductSearch · OrderItem · RefundItem · NotifyCustomer"]
-
-    subgraph AWS ["AWS Cloud & External Services"]
-        Bedrock["Amazon Bedrock<br/>(Converse & Titan Embeddings v2)"]
-        OpenSearch["Amazon OpenSearch<br/>(VectorStore · Category Filter)"]
-        DynamoDB["Amazon DynamoDB<br/>(9 Tables · Conditional Writes · TTL)"]
-        Stripe["Stripe Checkout & Webhooks<br/>(Optional)"]
-        SES["AWS SES / SNS Outbox<br/>(Optional)"]
-    end
-
-    Orchestrator --> Bedrock
-    Tools --> OpenSearch
-    Tools --> DynamoDB
-    Tools --> Stripe
-    Tools --> SES
+    UI["Vue 3 + TypeScript SPA<br/>(DOMPurify · SSE · XSRF)"] -->|OIDC + HTTPS| Sec["Spring Security<br/>(OIDC · CSRF · CSP · Bucket4j)"]
+    Sec --> API["Spring Boot 4.1 Controllers"]
+    API --> Orch["AgentOrchestrator<br/>(Bounded Handoffs · MDC)"]
+    Orch --> Bedrock["Amazon Bedrock<br/>(Converse & Titan Embeddings)"]
+    Orch --> Tools["ProductSearch · OrderItem<br/>RefundItem · NotifyCustomer"]
+    Tools --> OS["Amazon OpenSearch<br/>(VectorStore)"]
+    Tools --> DDB["Amazon DynamoDB<br/>(9 Tables · Conditional Writes)"]
+    API --> Stripe["Stripe Checkout & Webhook<br/>(Optional)"]
+    Outbox["NotificationOutboxWorker"] --> SES["AWS SES / SNS<br/>(Optional)"]
 ```
 
-Deep-dive diagrams (component layout, DynamoDB keys, and `OrderStateMachine`) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+### Request & Streaming Flow
+
+```mermaid
+sequenceDiagram
+    participant U as Browser (Vue 3)
+    participant C as MultiAgentController
+    participant O as AgentOrchestrator
+    participant B as Amazon Bedrock
+    participant D as DynamoDB / OpenSearch
+
+    U->>C: POST /api/chat/sessions/{id}/stream?input=...
+    C->>C: Check Bucket4j rate limit & session ownership
+    C->>O: streamUserInput(input, sessionId, userId, tenantId)
+    O->>B: Route first turn & generate title async
+    O-->>U: SSE event: agent
+    O->>B: ChatClient.stream() with ToolContext(userId, tenantId)
+    B->>D: Execute @Tool (ProductSearch / prepareOrder / prepareRefund)
+    B-->>O: Token deltas
+    O-->>U: SSE event: token (delta)
+    O->>D: Persist ChatTranscript & update session preview
+    O-->>U: SSE event: pending-action (if confirmation token issued)
+    O-->>U: SSE event: done (ChatReply)
+```
 
 ---
 
-## Key Capabilities
+## Tech Stack
 
-- **3 Specialist Agents + LLM Router**:
-  - **Product Agent**: Semantic + category-filtered vector search over 1,000 products (`amazon.titan-embed-text-v2:0`, 1024-dim).
-  - **Sales Agent**: Two-step `prepareOrder` -> explicit user confirmation -> `confirmOrder` with atomic stock reservation and optional Stripe Checkout.
-  - **Refunds Agent**: Two-step `prepareRefund` -> `confirmRefund` enforcing `RefundPolicy` (30-day window, allowed reasons, ownership, no double refunds, automatic restock).
-- **Real-Time SSE Streaming**: `POST /api/chat/sessions/{id}/stream` emits typed `agent`, `token`, `pending-action`, `done`, and `error` events, persisting transcripts on completion or cancellation.
-- **Honest `none` Providers**: Payments (`app.payments.provider=none`) and notifications (`app.notifications.provider=none`) work locally out of the box without credentials and report their status truthfully.
+| Layer | Technologies |
+| --- | --- |
+| **Backend** | Java 17, Spring Boot 4.1.0, Spring AI 2.0.1, Spring Security, Spring OAuth2 Client, Spring Boot Actuator, Bucket4j 8.23.0 |
+| **AI / ML** | Amazon Bedrock Converse (`amazon.nova-lite-v1:0`), Amazon Bedrock Titan Embeddings (`amazon.titan-embed-text-v2:0`), Amazon OpenSearch Vector Store |
+| **Data & Cloud** | AWS SDK v2 (`dynamodb`, `dynamodb-enhanced`, `ses`, `sns`), Stripe Java SDK 34.2.0, AWS CloudFormation |
+| **Frontend** | Vue 3.5, TypeScript 5.7, Vite 6.1, `marked` 15.0, `dompurify` 3.2, Vitest 3.0 |
+| **DevOps & CI** | `frontend-maven-plugin` 1.15.1, Multi-stage non-root Docker, GitHub Actions (CI, Deploy via AWS OIDC, CodeQL), Dependabot |
 
 ---
 
-## Quick Start (Local Development)
+## Project Structure
+
+```text
+.
+├── .github/workflows/          # CI, CodeQL, and AWS OIDC deploy workflows
+├── docs/                       # Architecture, operations, and migration docs
+├── frontend/                   # Vite + Vue 3 + TypeScript SPA and Vitest tests
+│   └── src/
+│       ├── api/client.ts       # OIDC 401 redirect, XSRF, and SSE stream parser
+│       ├── components/         # DOMPurify-sanitised SafeMarkdown component
+│       └── utils/markdown.ts   # Marked + DOMPurify allow-list configuration
+├── infra/
+│   └── template.yaml           # CloudFormation stack (DynamoDB, OpenSearch, ECS, IAM)
+├── src/main/java/com/cosmos/multiagent/
+│   ├── agent/                  # AgentRegistry, orchestrator, routing, DynamoDB memory/transcript
+│   ├── api/                    # REST controllers, Order/Refund/Customer/Session services, @Tools
+│   ├── config/AppProperties.java # Validated @ConfigurationProperties("app")
+│   ├── notifications/          # Outbox entity, @Scheduled worker, AWS SES/SNS & NoOp services
+│   ├── payments/               # PaymentGateway, Stripe implementation, webhook controller
+│   ├── repository/             # DynamoDB beans & repositories (Product, Inventory, Order, Customer)
+│   ├── security/               # SecurityConfig, OIDC/demo auth, ownership, Bucket4j, PendingAction
+│   └── seed/SeedDataRunner.java # Idempotent @Profile("seed") product & stock loader
+├── src/main/resources/
+│   ├── prompts/                # Externalised product.txt, sales.txt, refunds.txt prompts
+│   └── application*.properties* # Config templates and dev/seed profiles
+├── Dockerfile                  # Multi-stage Maven + non-root Temurin 17 JRE image
+└── pom.xml                     # Maven build, Spring AI 2.0.1 BOM, frontend-maven-plugin
+```
+
+---
+
+## Getting Started (Local Setup)
 
 ### Prerequisites
-- **Java 17+** (`Temurin 17` verified)
-- **Node.js 24+** & **npm 11+** (also managed automatically by `frontend-maven-plugin` during Maven builds)
-- **AWS account** (or local DynamoDB/OpenSearch) with Amazon Bedrock access (`amazon.nova-lite-v1:0` and `amazon.titan-embed-text-v2:0`)
+- **Java 17** (Temurin 17+)
+- **Node.js 24+** and **npm 11+** (also downloaded automatically by `frontend-maven-plugin` during `mvn verify`)
+- **AWS credentials** (`aws sso login` or `~/.aws/credentials`) with Bedrock model access, DynamoDB, and OpenSearch
 
-### Setup & Run
-1. **Configure environment**:
+### Steps
+1. **Clone and create local configuration files**:
    ```bash
+   git clone https://github.com/Abhishek-Sirugudu/multi-agent-spring.git
+   cd multi-agent-spring
    cp .env.example .env
    cp src/main/resources/application.properties.example src/main/resources/application-local.properties
    ```
-   Configure your OIDC provider (`OIDC_ISSUER_URI`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), or for **local non-production testing only** set `APP_SECURITY_ANONYMOUS_DEMO=true` (automatically blocked on the `prod` profile).
-
-2. **Seed the catalogue & initial inventory** (idempotent by `productId`):
+2. **Deploy AWS infrastructure** (or point `DYNAMODB_ENDPOINT` / `OPENSEARCH_HOST` at local services):
+   ```bash
+   aws cloudformation deploy \
+     --template-file infra/template.yaml \
+     --stack-name multiagent-spring-ai-dev \
+     --capabilities CAPABILITY_NAMED_IAM \
+     --parameter-overrides EnvironmentName=dev
+   ```
+3. **Seed product catalogue and initial inventory** (idempotent):
    ```bash
    mvn spring-boot:run -Dspring-boot.run.profiles=seed,local
    ```
-
-3. **Start the application**:
+4. **Run the application** (use `dev` profile to enable Swagger UI locally):
    ```bash
    mvn spring-boot:run -Dspring-boot.run.profiles=dev,local
    ```
-   Open `http://localhost:8080`. Swagger UI is enabled only under the `dev` profile (`/swagger-ui/index.html`).
+5. **Run all tests and build the production JAR** (compiles frontend + runs Vitest/JUnit):
+   ```bash
+   cd frontend && npm ci && npm test
+   cd .. && mvn -B -ntp clean verify
+   ```
+
+### Environment Variables
+
+| Variable | Description | Required? | Example |
+| --- | --- | --- | --- |
+| `AWS_REGION` | AWS region for Bedrock, DynamoDB, OpenSearch, SES/SNS | Yes | `us-east-1` |
+| `BEDROCK_CHAT_MODEL` | Bedrock Converse chat model ID | No (default `amazon.nova-lite-v1:0`) | `amazon.nova-lite-v1:0` |
+| `BEDROCK_EMBEDDING_MODEL` | Bedrock Titan embedding model ID | No (default `amazon.titan-embed-text-v2:0`) | `amazon.titan-embed-text-v2:0` |
+| `OPENSEARCH_HOST` | OpenSearch endpoint host | Yes (for RAG) | `search-domain.us-east-1.es.amazonaws.com` |
+| `OPENSEARCH_SERVICE_NAME` | AWS OpenSearch service name (`es` or `aoss`) | No (default `es`) | `es` |
+| `DYNAMODB_ENDPOINT` | Local DynamoDB endpoint override | No | `http://localhost:8000` |
+| `APP_VECTOR_DIMENSIONS` | Embedding vector size (validated at startup) | No (default `1024`) | `1024` |
+| `OIDC_ISSUER_URI` | OIDC issuer URL (e.g., Cognito or Entra ID) | Yes (unless demo mode) | `https://cognito-idp.us-east-1.amazonaws.com/pool` |
+| `OIDC_CLIENT_ID` | OIDC client ID | Yes (unless demo mode) | `your-client-id` |
+| `OIDC_CLIENT_SECRET` | OIDC client secret | Yes (unless demo mode) | `your-client-secret` |
+| `SESSION_COOKIE_SECURE` | Mark session cookie `Secure` (`false` for HTTP localhost) | No (default `true`) | `false` |
+| `APP_SECURITY_ANONYMOUS_DEMO` | Cookie-based local demo auth (blocked on `prod` profile) | No (default `false`) | `true` |
+| `PAYMENTS_PROVIDER` | Payment backend (`none` or `stripe`) | No (default `none`) | `none` |
+| `STRIPE_SECRET_KEY` | Stripe API secret key (required if `PAYMENTS_PROVIDER=stripe`) | Conditional | `sk_test_...` |
+| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret | Conditional | `whsec_...` |
+| `STRIPE_SUCCESS_URL` / `STRIPE_CANCEL_URL` | Stripe Checkout redirect URLs | No | `http://localhost:8080/payment/success` |
+| `NOTIFICATIONS_PROVIDER` | Notification backend (`none` or `aws`) | No (default `none`) | `none` |
+| `SES_FROM_ADDRESS` | Verified SES sender email (required if `NOTIFICATIONS_PROVIDER=aws`) | Conditional | `no-reply@example.com` |
 
 ---
 
-## AWS CloudFormation Deployment
+## API Endpoints
 
-All 9 DynamoDB tables (`PAY_PER_REQUEST`), the Amazon OpenSearch Service domain, ECR repository, CloudWatch log group, ECS Fargate cluster/task definition, and least-privilege IAM role (`MultiAgentAppRole`) are defined in [`infra/template.yaml`](infra/template.yaml):
-
-```bash
-aws cloudformation deploy \
-  --template-file infra/template.yaml \
-  --stack-name multiagent-spring-ai-dev \
-  --capabilities CAPABILITY_NAMED_IAM \
-  --parameter-overrides EnvironmentName=dev
-```
-
-See [docs/OPERATIONS.md](docs/OPERATIONS.md) for Bedrock model lifecycle notes, cost optimization, and GitHub Actions OIDC deployment.
-
----
-
-## API Reference
-
-| Method & Path | Purpose | Access |
+| Method | Route | Purpose |
 | --- | --- | --- |
-| `POST /api/chat/sessions` | Create a new chat session | Authenticated |
-| `GET /api/chat/sessions` | List current user's sessions (with preview & timestamp) | Authenticated |
-| `GET /api/chat/sessions/{id}/messages?lastN=50` | Fetch ordered transcript messages | Owner |
-| `POST /api/chat/sessions/{id}/completion?input=...` | Synchronous completion (`ChatReply`) | Owner, Rate-limited |
-| `POST /api/chat/sessions/{id}/stream?input=...` | SSE streaming (`agent`, `token`, `pending-action`, `done`, `error`) | Owner, Rate-limited |
-| `DELETE /api/chat/sessions/{id}` | Delete transcript, LLM memory, and session | Owner |
-| `GET /api/profile` · `PUT /api/profile` | Read/update E.164 phone & notification preference | Authenticated |
-| `POST /api/payments/stripe/webhook` | Signature-verified, idempotent Stripe webhook | Public (`Stripe-Signature`) |
-| `GET /actuator/health/**` · `GET /actuator/info` | Liveness/readiness probes & build info | Public |
-
----
-
-## Configuration Reference (`app.*`)
-
-<details>
-<summary>Expand full configuration table</summary>
-
-| Property | Default | Description |
-| --- | --- | --- |
-| `app.aws.region` | `us-east-1` | AWS region for Bedrock, DynamoDB, SES/SNS |
-| `app.aws.dynamo-db-endpoint` | `""` | Optional local DynamoDB endpoint override |
-| `app.dynamodb.tables.*` | `ChatSession`, `ChatMemory`, `ChatTranscript`, `PendingAction`, `Product`, `Customer`, `Inventory`, `Order`, `NotificationOutbox` | DynamoDB table names |
-| `app.vector.dimensions` | `1024` | Embedding dimensions (validated at startup against `EmbeddingModel`) |
-| `app.vector.index-name` | `products` | OpenSearch vector index name |
-| `app.memory.max-messages` | `20` | Windowed LLM conversation memory size |
-| `app.search.top-k` | `3` | Vector similarity search result count |
-| `app.search.similarity-threshold` | `0.0` | Minimum similarity score filter (`0.0` = disabled) |
-| `app.agents.max-handoffs` | `2` | Maximum agent-to-agent handoffs per turn |
-| `app.seed.batch-size` / `batch-delay-ms` / `initial-stock` | `50` / `5000` / `25` | Seeding batch size, delay, and starting inventory |
-| `app.security.default-tenant` | `default` | Fallback tenant when OIDC `tid` claim is absent |
-| `app.security.anonymous-demo` | `false` | Cookie-based demo user (forbidden on `prod` profile) |
-| `app.rate-limit.requests-per-minute` | `20` | Per-user Bucket4j completion rate limit (`429` + `Retry-After`) |
-| `app.chat.max-input-chars` / `max-tokens` | `2000` / `1024` | Request length cap and model output token cap |
-| `app.catalog.currency` | `USD` | ISO currency code for catalogue & orders |
-| `app.refund.window-days` / `restock-on-refund` | `30` / `true` | Refund eligibility window and inventory restock policy |
-| `app.payments.provider` | `none` | `none` or `stripe` |
-| `app.notifications.provider` / `max-attempts` | `none` / `3` | `none` or `aws` (SES/SNS) and outbox retry limit |
-
-</details>
-
----
-
-## Testing & Quality Verification
-
-```bash
-# Full build: compiles frontend (Vite + Vue 3), runs 30 Java tests, packages executable JAR
-mvn -B -ntp clean verify
-
-# Frontend unit & XSS sanitisation tests (Vitest)
-cd frontend && npm test
-```
-
-- **30 Backend Tests** (JUnit 5, Mockito, Spring MockMvc): OIDC `401` enforcement, cross-user `404` isolation, Bucket4j `429` rate limiting, reflection check verifying zero `@Tool` `userId`/`tenantId` exposure, concurrent oversell race, `OrderStateMachine`, `RefundPolicy`, Stripe webhook signature & idempotency, `NotificationOutbox` backoff, SSE contract, and end-to-end order-to-refund flow.
-- **5 Frontend Tests** (Vitest + Vue Test Utils): DOMPurify XSS neutralisation (`<img onerror>`, `<script>`), `rel="noopener noreferrer"`, error retry toast, and `pending-action` Confirm/Cancel flow.
-- **Automated CI**: [ci.yml](.github/workflows/ci.yml), [codeql.yml](.github/workflows/codeql.yml), [deploy.yml](.github/workflows/deploy.yml), and [dependabot.yml](.github/dependabot.yml).
-
----
-
-## Documentation & Attribution
-
-- [Architecture & Diagrams](docs/ARCHITECTURE.md)
-- [Operations & Cost Guide](docs/OPERATIONS.md)
-- [Migration & Hardening Report](docs/MIGRATION_REPORT.md)
-- [Security Policy](SECURITY.md) & [Contributing](CONTRIBUTING.md)
-
-Originally inspired by the Azure Cosmos DB / Spring AI multi-agent reference sample (MIT License; `AgentRouting.java` derived from Spring AI's routing pattern under Apache-2.0), re-architected for AWS (Amazon Bedrock, DynamoDB, OpenSearch, SES/SNS) and hardened across security, commerce domain logic, streaming UI, and observability.
+| `POST` | `/api/chat/sessions` | Create a new chat session for the authenticated user |
+| `GET` | `/api/chat/sessions` | List the authenticated user's sessions with preview and timestamp |
+| `GET` | `/api/chat/sessions/{id}/messages?lastN=50` | Fetch ordered transcript messages for an owned session |
+| `POST` | `/api/chat/sessions/{id}/completion?input=...` | Synchronous agent turn returning `ChatReply` (rate-limited) |
+| `POST` | `/api/chat/sessions/{id}/stream?input=...` | Streaming SSE turn (`agent`, `token`, `pending-action`, `done`, `error`) |
+| `DELETE` | `/api/chat/sessions/{id}` | Delete transcript, LLM memory, and session document |
+| `GET` / `PUT` | `/api/profile` | Read or update E.164 phone number and notification preference |
+| `POST` | `/api/payments/stripe/webhook` | Signature-verified, idempotent Stripe Checkout webhook |
+| `GET` | `/actuator/health/**`, `/actuator/info` | Public liveness/readiness probes and app metadata |
